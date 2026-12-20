@@ -31,6 +31,7 @@ function mapProject(x, docs, notes, brds, files) {
     id:x.id, client:x.client, owner:x.owner, cat:x.cat, integ:x.integ, title:x.title, desc:x.descr,
     prio:x.prio, amount:Number(x.amount)||0, comm:x.comm, due:x.due, status:x.status, rev:x.rev,
     reason:x.reason, seen:x.seen, created:x.created, dueKind:x.due_kind||'Tentative', folder:x.folder||'',
+    deletedAt:x.deleted_at||null,
     reqs: Array.isArray(x.reqs) ? x.reqs : [],
     brd: brd ? { id:brd.id, filename:brd.filename } : null,
     files: (files || []).filter(f => f.project_id === x.id).map(f => ({ id:f.id, filename:f.filename })),
@@ -39,8 +40,8 @@ function mapProject(x, docs, notes, brds, files) {
                 .sort((a,b)=>a.ts-b.ts),
   };
 }
-async function getProjects() {
-  const p = (await pool.query('SELECT * FROM projects ORDER BY id')).rows;
+async function getProjects(deleted = false) {
+  const p = (await pool.query(`SELECT * FROM projects WHERE deleted_at IS ${deleted ? 'NOT NULL' : 'NULL'} ORDER BY id`)).rows;
   const docs = (await pool.query('SELECT * FROM documents')).rows;
   const notes = (await pool.query('SELECT * FROM notes')).rows;
   const brds = (await pool.query('SELECT id,project_id,filename FROM brd_files WHERE project_id IS NOT NULL')).rows;
@@ -138,7 +139,20 @@ app.post('/api/projects/:id/seen', auth, async (req, res) => {
   await pool.query('UPDATE projects SET seen=true WHERE id=$1', [+req.params.id]);
   res.json({ ok: 1 });
 });
+// Deleted items (trash) — only users with the delete permission.
+app.get('/api/projects/deleted', auth, perm('delete'), async (req, res) => res.json(await getProjects(true)));
+// Soft delete: move to Deleted items (recoverable).
 app.delete('/api/projects/:id', auth, perm('delete'), async (req, res) => {
+  await pool.query('UPDATE projects SET deleted_at=now() WHERE id=$1', [+req.params.id]);
+  res.json({ ok: 1 });
+});
+// Restore from Deleted items.
+app.post('/api/projects/:id/restore', auth, perm('delete'), async (req, res) => {
+  await pool.query('UPDATE projects SET deleted_at=NULL WHERE id=$1', [+req.params.id]);
+  res.json({ ok: 1 });
+});
+// Permanently remove (cannot be undone) — children cascade via FK.
+app.delete('/api/projects/:id/permanent', auth, perm('delete'), async (req, res) => {
   await pool.query('DELETE FROM projects WHERE id=$1', [+req.params.id]);
   res.json({ ok: 1 });
 });

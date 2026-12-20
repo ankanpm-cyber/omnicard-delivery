@@ -7,9 +7,10 @@ const isLocal = /@(db|localhost|127\.0\.0\.1)[:/]/.test(DB_URL);
 const useSSL = process.env.PGSSL === '0' ? false : (process.env.PGSSL === '1' ? true : !isLocal);
 const pool = new Pool({ connectionString: DB_URL, ssl: useSSL ? { rejectUnauthorized: false } : false });
 
+// Delete is NOT a role default — it is granted per-user (only Ankan holds it).
 const ROLE_DEFAULTS = {
-  'CTO':          { view:1, add:1, edit:1, delete:1, manage:1 },
-  'Product Head': { view:1, add:1, edit:1, delete:1, manage:1 },
+  'CTO':          { view:1, add:1, edit:1, delete:0, manage:1 },
+  'Product Head': { view:1, add:1, edit:1, delete:0, manage:1 },
 };
 const DEFAULT_PASSWORD = 'omnicard@123';
 
@@ -58,6 +59,8 @@ async function init() {
   await pool.query(`ALTER TABLE projects ADD COLUMN IF NOT EXISTS due_kind TEXT NOT NULL DEFAULT 'Tentative'`);
   // OneDrive "mother folder" that holds all documents for the deliverable.
   await pool.query(`ALTER TABLE projects ADD COLUMN IF NOT EXISTS folder TEXT NOT NULL DEFAULT ''`);
+  // Soft delete: a deleted deliverable keeps its row (goes to "Deleted items") until permanently removed.
+  await pool.query(`ALTER TABLE projects ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ`);
 
   await pool.query(`CREATE TABLE IF NOT EXISTS documents (
     id SERIAL PRIMARY KEY,
@@ -112,6 +115,8 @@ async function seed() {
       [name, email, role, JSON.stringify(ROLE_DEFAULTS[role]), hash]
     );
   }
+  // Delete rights belong to Ankan only (not a role default).
+  await pool.query(`UPDATE users SET perms = perms || '{"delete":1}'::jsonb WHERE email='ankan@omnicard.app'`);
 
   const projects = [
     { client:'Acme Retail Pvt Ltd', owner:'Abhinav', cat:'API integration', integ:'ERPNext',

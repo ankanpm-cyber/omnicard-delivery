@@ -59,7 +59,8 @@ const App = (() => {
     try{ state.me=await api.get('/api/me'); await refresh(); showApp(); render(); }
     catch(e){ showLogin(); }
   }
-  async function refresh(){ const [p,u]=await Promise.all([api.get('/api/projects'),api.get('/api/users')]); state.projects=p; state.users=u; }
+  async function refresh(){ const [p,u]=await Promise.all([api.get('/api/projects'),api.get('/api/users')]); state.projects=p; state.users=u;
+    state.deleted = can('delete') ? await api.get('/api/projects/deleted').catch(()=>[]) : []; }
   function showLogin(){ document.getElementById('login').style.display='grid'; document.getElementById('appRoot').style.display='none';
     document.getElementById('loginHint').innerHTML='<b>Accounts</b> (password <b>omnicard@123</b>):<br>abhinav@omnicard.app · CTO<br>ankan@omnicard.app · Product Head'; }
   function showApp(){ document.getElementById('login').style.display='none'; document.getElementById('appRoot').style.display='flex'; }
@@ -76,6 +77,7 @@ const App = (() => {
   function applyChrome(){
     const m=state.me;
     document.querySelectorAll('.admin-only').forEach(e=>e.style.display=can('manage')?'':'none');
+    document.querySelectorAll('.del-only').forEach(e=>e.style.display=can('delete')?'':'none');
     document.getElementById('sideUser').innerHTML=`<div class="av" style="background:${avColor(m.name)}">${initials(m.name)}</div>
       <div style="flex:1;min-width:0"><div class="nm">${esc(m.name)}</div><div class="rl">${esc(m.role)}</div></div>
       <button class="sb-ic" onclick="App.openPw()" title="Change password">🔑</button>
@@ -87,14 +89,16 @@ const App = (() => {
   function onSearch(v){ search=v.toLowerCase(); if(route==='requirements'||route==='clients')render(); else{ route='requirements'; render(); } }
 
   const TITLES={overview:['Overview','Delivery health at a glance'],requirements:['Deliverables','Pipeline vs closed deals — split by commercial status'],
-    clients:['Clients','Projects grouped by customer'],users:['Users & Permissions','Control who can see and do what'],settings:['Settings','Workspace configuration']};
+    clients:['Clients','Projects grouped by customer'],users:['Users & Permissions','Control who can see and do what'],
+    deleted:['Deleted items','Removed deliverables — restore them, or delete permanently'],settings:['Settings','Workspace configuration']};
 
   function render(){
     if((route==='users'||route==='settings')&&!can('manage'))route='overview';
+    if(route==='deleted'&&!can('delete'))route='overview';
     const [t,s]=TITLES[route]; document.getElementById('pageTitle').textContent=t; document.getElementById('pageSub').textContent=s;
     const c=document.getElementById('content');
     c.innerHTML = route==='overview'?viewOverview() : route==='requirements'?viewRequirements()
-      : route==='clients'?viewClients() : route==='users'?viewUsers() : viewSettings();
+      : route==='clients'?viewClients() : route==='users'?viewUsers() : route==='deleted'?viewDeleted() : viewSettings();
     applyChrome();
     if(openId!=null&&state.projects.find(p=>p.id===openId))renderDrawer(openId);
   }
@@ -381,7 +385,26 @@ const App = (() => {
   function markDelivered(id){ mutate(()=>api.patch(`/api/projects/${id}`,{status:DONE}),'Marked on production'); }
   function addNote(id){ const t=document.getElementById('newnote').value.trim(); if(!t)return;
     mutate(()=>api.post(`/api/projects/${id}/notes`,{text:t}),'Note posted'); }
-  function del(id){ if(confirm('Delete this deliverable?')) mutate(async()=>{await api.del(`/api/projects/${id}`);closeDrawer();},'Deliverable deleted'); }
+  function del(id){ if(confirm('Move this deliverable to Deleted items? You can restore it later from there.')) mutate(async()=>{await api.del(`/api/projects/${id}`);closeDrawer();},'Moved to Deleted items'); }
+
+  /* ---------- DELETED ITEMS (trash) ---------- */
+  function viewDeleted(){
+    const items=(state.deleted||[]).slice().sort((a,b)=>new Date(b.deletedAt||0)-new Date(a.deletedAt||0));
+    const body=items.length?items.map(p=>`<tr>
+      <td><div style="font-weight:650">${esc(p.title||'—')}</div><div class="no-link">${esc(p.client||'Client not set')}</div></td>
+      <td><span class="pill">${esc(catShort(p.cat))}</span></td>
+      <td class="no-link">${esc(p.status)}</td>
+      <td class="no-link">${p.deletedAt?fmtDT(new Date(p.deletedAt).getTime()):'—'}</td>
+      <td style="white-space:nowrap">
+        <button class="btn sm" onclick="App.restoreDel(${p.id})">↩ Restore</button>
+        <button class="btn danger sm" onclick="App.purgeDel(${p.id})">Delete permanently</button></td></tr>`).join('')
+      :`<tr><td colspan="5" class="no-link" style="text-align:center;padding:30px">Deleted items is empty. Anything you delete lands here first — nothing is lost until you remove it permanently.</td></tr>`;
+    return `<div class="tablecard"><div class="tscroll"><table>
+      <thead><tr><th>Deliverable</th><th>Type</th><th>Status</th><th>Deleted</th><th>Actions</th></tr></thead>
+      <tbody>${body}</tbody></table></div></div>`;
+  }
+  function restoreDel(id){ mutate(async()=>{await api.post(`/api/projects/${id}/restore`);},'Deliverable restored'); }
+  function purgeDel(id){ if(confirm('Permanently delete this deliverable? This cannot be undone — it will be gone for good, along with its notes and documents.')) mutate(async()=>{await api.del(`/api/projects/${id}/permanent`);},'Permanently deleted'); }
 
   /* ---------- MODAL: requirement ---------- */
   function openModal(html){document.getElementById('modal').innerHTML=html;document.getElementById('modalbg').classList.add('show');}
@@ -574,5 +597,5 @@ const App = (() => {
   boot();
 
   return {login,logout,go,onSearch,openDrawer,closeDrawer,setStatus,markDelivered,addNote,del,
-    openReq,closeModal,addDocRow,addReqRow,toggleInteg,saveReq,extractBrd,downloadBrd,uploadDoc,removeUpload,downloadFile,setBoard,setOwnerFilter,openUser,rolePreset,saveUser,delUser,openPw,savePw};
+    openReq,closeModal,addDocRow,addReqRow,toggleInteg,saveReq,extractBrd,downloadBrd,uploadDoc,removeUpload,downloadFile,setBoard,setOwnerFilter,openUser,rolePreset,saveUser,delUser,openPw,savePw,restoreDel,purgeDel};
 })();

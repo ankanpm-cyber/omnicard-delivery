@@ -94,7 +94,7 @@ const App = (() => {
   function go(r){ route=r; search=''; document.getElementById('gsearch').value=''; document.getElementById('sidebar').classList.remove('open'); render(); }
   function onSearch(v){ search=v.toLowerCase(); if(route==='requirements'||route==='clients')render(); else{ route='requirements'; render(); } }
 
-  const TITLES={overview:['Overview','Delivery health at a glance'],requirements:['Deliverables','Pipeline vs closed deals — split by commercial status'],
+  const TITLES={overview:['Overview','Delivery health at a glance'],requirements:['Deliverables','Tentative vs closed commercial — split by commercial status'],
     clients:['Clients','Projects grouped by customer'],users:['Users & Permissions','Control who can see and do what'],
     deleted:['Deleted items','Removed deliverables — restore them, or delete permanently'],settings:['Settings','Workspace configuration']};
 
@@ -258,8 +258,8 @@ const App = (() => {
     const seg=`<div class="boardbar">
       <div class="boardleft">
         <div class="boardseg">
-          <button class="${board==='closed'?'on':''}" onclick="App.setBoard('closed')">✅ Closed deals <span>${closed.length}</span></button>
-          <button class="${board!=='closed'?'on':''}" onclick="App.setBoard('pipeline')">🗂 Pipeline <span>${pipe.length}</span></button>
+          <button class="${board==='closed'?'on':''}" onclick="App.setBoard('closed')">✅ Closed commercial <span>${closed.length}</span></button>
+          <button class="${board!=='closed'?'on':''}" onclick="App.setBoard('pipeline')">🗂 Tentative commercial <span>${pipe.length}</span></button>
         </div>
         ${!can('ownonly')?`<div class="boardseg scopeseg">
           <button class="${scope!=='mine'?'on':''}" onclick="App.setScope('all')">All deliverables</button>

@@ -256,19 +256,18 @@ const App = (() => {
       <div class="boardnote ${board==='closed'?'bn-closed':'bn-pipe'}">${board==='closed'
         ? '✓ Deal closed — signed off, invoiced or paid. Delivery dates are committed, so overdue items need action first.'
         : '○ Deal not closed yet — not quoted or only quoted. Timelines here are still tentative.'}</div>`;
-    const body=!rows.length?`<tr><td colspan="9" class="empty">No deliverables in this board${search?' match your search':''}.</td></tr>`:rows.map(p=>{const d=dueInfo(p),doc=p.docs[0];const rq=p.reqs||[];
+    const body=!rows.length?`<tr><td colspan="8" class="empty">No deliverables in this board${search?' match your search':''}.</td></tr>`:rows.map(p=>{const d=dueInfo(p);
       return `<tr onclick="App.openDrawer(${p.id})">
         <td class="c-req"><span class="prio-dot pd-${p.prio}"></span>${!p.seen?'<span class="badge-new">NEW</span>':''}${esc(p.title)}</td>
         <td class="cell-cust">${esc(p.client)||'<span class="no-link">— not set —</span>'}</td>
-        <td class="cell-det">${rq.length?esc(rq[0])+(rq.length>1?` <span class="no-link">+${rq.length-1} more</span>`:''):'<span class="no-link">—</span>'}</td>
-        <td class="cell-link">${p.brd?`<button class="brd-dl" onclick="event.stopPropagation();App.downloadBrd(${p.id})" title="Download ${esc(p.brd.filename)}">⬇ BRD</button>`:''}${p.folder?`<a class="linkbtn" href="${esc(p.folder)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="Mother folder (OneDrive)">📁 Folder</a>`:''}${(!p.brd&&!p.folder)?'<span class="no-link">—</span>':''}</td>
         <td>${esc(catShort(p.cat))}${catHasApi(p.cat)?`<br><span class="no-link">${esc(p.integ)}</span>`:''}</td>
         <td><span class="duechip ${d.cls}">${d.txt}</span><br><span class="no-link">${fmt(p.due)}${p.rev?' → '+fmt(p.rev):''}</span>${p.due?`<br><span class="datekind dk-${p.dueKind}">${esc(p.dueKind||'Tentative')}</span>`:''}</td>
         <td><span class="pill ${SCLASS[p.status]}">${p.status}</span></td>
-        <td>${p.owner?`<span class="av-sm" style="background:${avColor(p.owner)}" title="${esc(p.owner)}">${initials(p.owner)}</span>`:'<span class="no-link">—</span>'}</td>
-        <td>${money(p.amount)}<br><span class="no-link">${esc(p.comm)}</span></td></tr>`;}).join('');
+        <td>${p.owner?`<span style="display:inline-flex;align-items:center;gap:7px"><span class="av-sm" style="background:${avColor(p.owner)}">${initials(p.owner)}</span>${esc(p.owner)}</span>`:'<span class="no-link">— not assigned —</span>'}</td>
+        <td>${money(p.amount)}<br><span class="no-link">${esc(p.comm)}</span></td>
+        <td class="cell-link">${p.brd?`<button class="btn sm" onclick="event.stopPropagation();App.downloadBrd(${p.id})" title="Download ${esc(p.brd.filename)}">⬇ Download BRD</button>`:''}${p.folder?`<a class="linkbtn" href="${esc(p.folder)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="Mother folder (OneDrive)">📁 Folder</a>`:''}${(!p.brd&&!p.folder)?'<span class="no-link">—</span>':''}</td></tr>`;}).join('');
     return `${seg}<div class="tablecard"><div class="tscroll"><table><thead><tr>
-      <th>Deliverable</th><th>Customer</th><th>Requirements</th><th>BRD</th><th>Type</th><th>Delivery</th><th>Status</th><th>Owner</th><th>Commercial</th>
+      <th>Deliverable</th><th>Customer</th><th>Type</th><th>Delivery</th><th>Status</th><th>Owner</th><th>Commercial</th><th>BRD</th>
       </tr></thead><tbody>${body}</tbody></table></div></div>`;
   }
   function setBoard(b){ board=b; render(); }

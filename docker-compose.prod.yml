@@ -1,0 +1,51 @@
+# Production stack: app + database + Caddy (automatic HTTPS).
+# Run with:  docker compose -f docker-compose.prod.yml --env-file .env up -d --build
+# All secrets come from .env (copy .env.example -> .env and fill it in).
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-omnicard}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-omnicard}
+    volumes:
+      - omnicard_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-omnicard}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  app:
+    build: ./app
+    image: omnicard-delivery-console
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-omnicard}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-omnicard}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      PORT: 5200
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    # No host port here — only Caddy is exposed to the internet.
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+    restart: unless-stopped
+
+volumes:
+  omnicard_db:
+  caddy_data:
+  caddy_config:

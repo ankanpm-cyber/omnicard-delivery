@@ -1,0 +1,34 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: omnicard
+      POSTGRES_PASSWORD: omnicard
+      POSTGRES_DB: omnicard
+    volumes:
+      - omnicard_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U omnicard"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  app:
+    build: ./app
+    image: omnicard-delivery-console
+    environment:
+      DATABASE_URL: postgres://omnicard:omnicard@db:5432/omnicard
+      JWT_SECRET: change-this-in-production
+      PORT: 5200
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      EXTRACT_MODEL: ${EXTRACT_MODEL:-claude-opus-5-5}
+    ports:
+      - "5200:5200"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  omnicard_db:

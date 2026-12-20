@@ -1,0 +1,7 @@
+# If SITE_ADDRESS is a domain (e.g. delivery.yourcompany.com), Caddy fetches a
+# free HTTPS certificate automatically. If it is ":80", it serves plain HTTP
+# (fine for a first test on the server's IP; use a domain before real use).
+{$SITE_ADDRESS} {
+    encode gzip
+    reverse_proxy app:5200
+}

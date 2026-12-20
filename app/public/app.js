@@ -1,0 +1,429 @@
+/* ===== Omnicard Delivery Console — frontend (API-driven) ===== */
+const App = (() => {
+  const TKEY='oc_token';
+  const STATUSES=['Initial discussion','BRD sent','Proposal sent','Deal closed','Handed to tech','Development started','On UAT','On production'];
+  const DONE='On production';
+  const SCLASS={'Initial discussion':'wait','BRD sent':'sky','Proposal sent':'new','Deal closed':'uat','Handed to tech':'indigo','Development started':'prog','On UAT':'teal','On production':'done'};
+  const PERMS=[['view','View'],['add','Add requirements'],['edit','Edit & update'],['delete','Delete'],['manage','Manage users']];
+  const ROLE_DEFAULTS={
+    'Admin':{view:1,add:1,edit:1,delete:1,manage:1},
+    'Product Manager':{view:1,add:1,edit:1,delete:0,manage:0},
+    'Developer':{view:1,add:0,edit:1,delete:0,manage:0},
+    'Viewer':{view:1,add:0,edit:0,delete:0,manage:0}
+  };
+  const AV=['#6366f1','#0891b2','#d946ef','#f59e0b','#10b981','#ef4444','#8b5cf6','#14b8a6'];
+
+  const state={ me:null, users:[], projects:[] };
+  let route='overview', search='', openId=null, docSeq=0, pendingBrd=null;
+
+  /* ---------- api ---------- */
+  const api={
+    token: localStorage.getItem(TKEY)||'',
+    async req(method,url,body){
+      const r=await fetch(url,{method,headers:{'Content-Type':'application/json',...(this.token?{Authorization:'Bearer '+this.token}:{})},
+        body:body?JSON.stringify(body):undefined});
+      if(r.status===401){ logout(); throw new Error('Session expired'); }
+      const data=r.status===204?null:await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error((data&&data.error)||('Error '+r.status));
+      return data;
+    },
+    get(u){return this.req('GET',u);}, post(u,b){return this.req('POST',u,b);},
+    put(u,b){return this.req('PUT',u,b);}, patch(u,b){return this.req('PATCH',u,b);}, del(u){return this.req('DELETE',u);}
+  };
+
+  /* ---------- helpers ---------- */
+  const esc=s=>(s==null?'':String(s)).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const money=n=>n?'₹'+Number(n).toLocaleString('en-IN'):'—';
+  const moneyShort=n=>{n=+n||0;return n>=1e7?'₹'+(n/1e7).toFixed(2)+'Cr':n>=1e5?'₹'+(n/1e5).toFixed(1)+'L':'₹'+n.toLocaleString('en-IN');};
+  const fmt=d=>d?new Date(d).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'2-digit'}):'—';
+  const fmtDT=ts=>new Date(ts).toLocaleString('en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'});
+  const daysTo=d=>Math.round((new Date(d)-new Date(new Date().toDateString()))/864e5);
+  const isLate=r=>r.status!==DONE&&r.due&&daysTo(r.due)<0;
+  const avColor=s=>AV[[...String(s||'?')].reduce((a,c)=>a+c.charCodeAt(0),0)%AV.length];
+  const initials=n=>String(n||'?').split(' ').map(w=>w[0]).slice(0,2).join('').toUpperCase();
+  const shortClient=c=>String(c).replace(/\b(Pvt|Ltd|Technologies|Private|Limited|Inc|LLP)\b\.?/g,'').trim();
+  const can=p=>!!(state.me&&state.me.perms&&state.me.perms[p]);
+  function dueInfo(r){if(r.status===DONE)return{cls:'due-done',txt:'Live'};if(!r.due)return{cls:'due-ok',txt:'no date'};
+    const n=daysTo(r.due);if(n<0)return{cls:'due-late',txt:Math.abs(n)+'d overdue'};if(n===0)return{cls:'due-soon',txt:'due today'};
+    if(n<=7)return{cls:'due-soon',txt:'in '+n+'d'};return{cls:'due-ok',txt:'in '+n+'d'};}
+  function timeAgo(ts){const s=(Date.now()-ts)/1000;if(s<3600)return Math.max(1,Math.floor(s/60))+'m ago';
+    if(s<86400)return Math.floor(s/3600)+'h ago';if(s<604800)return Math.floor(s/86400)+'d ago';return fmt(new Date(ts).toISOString().slice(0,10));}
+  function toast(msg,err){const t=document.getElementById('toast');t.textContent=msg;t.className='toast show'+(err?' err':'');setTimeout(()=>t.className='toast',2200);}
+
+  /* ---------- boot / auth ---------- */
+  async function boot(){
+    if(!api.token){ showLogin(); return; }
+    try{ state.me=await api.get('/api/me'); await refresh(); showApp(); render(); }
+    catch(e){ showLogin(); }
+  }
+  async function refresh(){ const [p,u]=await Promise.all([api.get('/api/projects'),api.get('/api/users')]); state.projects=p; state.users=u; }
+  function showLogin(){ document.getElementById('login').style.display='grid'; document.getElementById('appRoot').style.display='none';
+    document.getElementById('loginHint').innerHTML='<b>Demo accounts</b> (password <b>omnicard@123</b>):<br>cto@omnicard.app · Admin<br>ankan@omnicard.app · Product Manager<br>rahul@omnicard.app · Developer'; }
+  function showApp(){ document.getElementById('login').style.display='none'; document.getElementById('appRoot').style.display='flex'; }
+  async function login(){
+    const email=document.getElementById('le').value.trim(), password=document.getElementById('lp').value;
+    const err=document.getElementById('loginErr');
+    try{ const r=await api.post('/api/login',{email,password}); api.token=r.token; localStorage.setItem(TKEY,r.token); state.me=r.user;
+      err.className='login-err'; document.getElementById('lp').value=''; await refresh(); showApp(); render(); }
+    catch(e){ err.textContent=e.message; err.className='login-err show'; }
+  }
+  function logout(){ api.token=''; localStorage.removeItem(TKEY); state.me=null; showLogin(); }
+
+  /* ---------- shell ---------- */
+  function applyChrome(){
+    const m=state.me;
+    document.querySelectorAll('.admin-only').forEach(e=>e.style.display=can('manage')?'':'none');
+    document.getElementById('sideUser').innerHTML=`<div class="av" style="background:${avColor(m.name)}">${initials(m.name)}</div>
+      <div style="flex:1;min-width:0"><div class="nm">${esc(m.name)}</div><div class="rl">${esc(m.role)}</div></div>
+      <button class="logout" onclick="App.logout()" title="Sign out">Sign out</button>`;
+    document.getElementById('addBtn').disabled=!can('add');
+    document.querySelectorAll('.nav-item').forEach(n=>n.classList.toggle('active',n.dataset.route===route));
+  }
+  function go(r){ route=r; search=''; document.getElementById('gsearch').value=''; document.getElementById('sidebar').classList.remove('open'); render(); }
+  function onSearch(v){ search=v.toLowerCase(); if(route==='requirements'||route==='clients')render(); else{ route='requirements'; render(); } }
+
+  const TITLES={overview:['Overview','Delivery health at a glance'],requirements:['Requirements','All customization & integration projects'],
+    clients:['Clients','Projects grouped by customer'],users:['Users & Permissions','Control who can see and do what'],settings:['Settings','Workspace configuration']};
+
+  function render(){
+    if((route==='users'||route==='settings')&&!can('manage'))route='overview';
+    const [t,s]=TITLES[route]; document.getElementById('pageTitle').textContent=t; document.getElementById('pageSub').textContent=s;
+    const c=document.getElementById('content');
+    c.innerHTML = route==='overview'?viewOverview() : route==='requirements'?viewRequirements()
+      : route==='clients'?viewClients() : route==='users'?viewUsers() : viewSettings();
+    applyChrome();
+    if(openId!=null&&state.projects.find(p=>p.id===openId))renderDrawer(openId);
+  }
+
+  /* ---------- OVERVIEW (rich dashboard) ---------- */
+  const I={box:'<svg viewBox="0 0 24 24"><path d="M21 16V8l-9-5-9 5v8l9 5 9-5zM3.3 7L12 12l8.7-5M12 12v9"/></svg>',
+    bell:'<svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/></svg>',
+    clock:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+    alert:'<svg viewBox="0 0 24 24"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h0"/></svg>',
+    check:'<svg viewBox="0 0 24 24"><path d="M22 11.1V12a10 10 0 1 1-5.9-9.1M22 4 12 14.01l-3-3"/></svg>',
+    cash:'<svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="12" cy="12" r="3"/><path d="M6 12h0M18 12h0"/></svg>'};
+  const kpi=(cls,icon,num,lbl)=>`<div class="kcard"><div class="kic ${cls}">${icon}</div><div><div class="num">${num}</div><div class="lbl">${lbl}</div></div></div>`;
+
+  function viewOverview(){
+    const P=state.projects, active=P.filter(p=>p.status!==DONE);
+    const k={active:active.length,new:P.filter(p=>!p.seen).length,
+      week:P.filter(p=>p.status!==DONE&&p.due&&daysTo(p.due)>=0&&daysTo(p.due)<=7).length,
+      over:P.filter(isLate).length,done:P.filter(p=>p.status===DONE).length,
+      pend:P.filter(p=>p.comm!=='Paid').reduce((s,p)=>s+(+p.amount||0),0)};
+    const kpis=`<div class="kgrid">
+      ${kpi('ic-indigo',I.box,k.active,'Active projects')}
+      ${kpi('ic-teal',I.bell,k.new,'New / unseen')}
+      ${kpi('ic-amber',I.clock,k.week,'Due this week')}
+      ${kpi('ic-rose',I.alert,k.over,'Overdue')}
+      ${kpi('ic-green',I.check,k.done,'Live (production)')}
+      ${kpi('ic-violet',I.cash,moneyShort(k.pend),'Unbilled value')}</div>`;
+    return kpis
+      + `<div class="g21">${wTimeline(active)}${wGauge(active)}</div>`
+      + `<div class="g3">${wFunnel(P)}${wDonut(P)}${wWorkload(active)}</div>`
+      + `<div class="g2">${wUpcoming(active)}${wActivity(P)}</div>`;
+  }
+
+  function wTimeline(active){
+    const DAYS=45;
+    const items=active.filter(p=>p.due).map(p=>({p,n:daysTo(p.due)})).filter(x=>x.n<=DAYS).sort((a,b)=>a.n-b.n).slice(0,8);
+    const weeks=[0,1,2,3,4,5,6].map(w=>`<div class="tl-week ${w===0?'now':''}" style="left:${w*7/DAYS*100}%">${w===0?'Today':'+'+w+'w'}</div>`).join('');
+    const grid=[1,2,3,4,5,6].map(w=>`<div class="tl-grid" style="left:${w*7/DAYS*100}%"></div>`).join('')+`<div class="tl-now" style="left:0"></div>`;
+    const rows=items.map(({p,n})=>{const d=dueInfo(p);const late=n<0;const pos=late?0:(n/DAYS*100);
+      const cls=late?'due-late':(n<=7?'due-soon':'due-ok');
+      return `<div class="tl-row" onclick="App.openDrawer(${p.id})">
+        <div class="tl-label">${esc(shortClient(p.client))}<small>${esc(p.title)}</small></div>
+        <div class="tl-track">${grid}
+          <div class="tl-bar ${cls}" style="left:0;width:${Math.max(2,pos)}%"></div>
+          <div class="tl-chip ${d.cls}" style="left:${Math.min(94,Math.max(3,pos))}%">${d.txt}</div>
+          <div class="tl-dot ${cls}" style="left:${Math.min(99,Math.max(0,pos))}%"></div></div></div>`;}).join('')
+      ||'<div class="empty">No deliveries scheduled in the next 45 days.</div>';
+    return `<div class="panel"><h3>Delivery timeline <span class="h-sub">next ${DAYS} days · click a lane to open</span></h3><div class="tl"><div class="tl-head">${weeks}</div>${rows}</div></div>`;
+  }
+
+  function wGauge(active){
+    const total=active.length||1, onTrack=active.filter(p=>!isLate(p)).length;
+    const pct=Math.round(onTrack/total*100), C=Math.PI*70, len=pct/100*C;
+    const col=pct>=66?'var(--done)':pct>=33?'var(--prog)':'var(--risk)';
+    return `<div class="panel"><h3>Portfolio health</h3>
+      <div class="gauge"><svg viewBox="0 0 190 108">
+        <path d="M18 100 A77 77 0 0 1 172 100" fill="none" stroke="var(--line)" stroke-width="15" stroke-linecap="round"/>
+        <path d="M18 100 A77 77 0 0 1 172 100" fill="none" stroke="${col}" stroke-width="15" stroke-linecap="round" stroke-dasharray="${len.toFixed(1)} ${(C-len).toFixed(1)}"/>
+        </svg><div class="gauge-c"><b>${pct}%</b><span>on track</span></div></div>
+      <div class="g-insight"><b>${onTrack}</b> of <b>${active.length}</b> active on track${active.length-onTrack?` · <span style="color:var(--risk)">${active.length-onTrack} need attention</span>`:''}</div></div>`;
+  }
+
+  function wDonut(P){
+    const segs=STATUSES.map(s=>({s,n:P.filter(p=>p.status===s).length})).filter(x=>x.n);
+    const total=P.length||1, R=52, C=2*Math.PI*R; let off=0;
+    const rings=segs.map(x=>{const len=x.n/total*C;const el=`<circle cx="70" cy="70" r="${R}" fill="none" stroke="var(--${SCLASS[x.s]})" stroke-width="16" stroke-dasharray="${len.toFixed(2)} ${(C-len).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 70 70)"/>`;off+=len;return el;}).join('');
+    const legend=segs.map(x=>`<div class="l"><i style="background:var(--${SCLASS[x.s]})"></i>${x.s}<span class="v">${x.n}</span></div>`).join('');
+    return `<div class="panel"><h3>Pipeline by status</h3><div class="chartwrap">
+      <div class="donut-c"><svg viewBox="0 0 140 140" style="width:140px;height:140px"><circle cx="70" cy="70" r="52" fill="none" stroke="var(--line)" stroke-width="16"/>${rings}</svg>
+      <div class="center"><b>${P.length-P.filter(p=>p.status===DONE).length}</b><span>open</span></div></div>
+      <div class="leg">${legend||'<span class="no-link">No data</span>'}</div></div></div>`;
+  }
+
+  function wFunnel(P){
+    const stages=['Quoted','Signed off','Invoiced','Paid'], col={'Quoted':'var(--wait)','Signed off':'var(--new)','Invoiced':'var(--prog)','Paid':'var(--done)'};
+    const data=stages.map(s=>({s,val:P.filter(p=>p.comm===s).reduce((a,p)=>a+(+p.amount||0),0),n:P.filter(p=>p.comm===s).length}));
+    const max=Math.max(1,...data.map(d=>d.val));
+    return `<div class="panel"><h3>Commercial pipeline</h3><div class="funnel">${data.map(d=>`
+      <div class="fn-row"><div class="fn-lbl">${d.s}<small>${d.n} project${d.n!==1?'s':''}</small></div>
+        <div class="fn-barwrap"><div class="fn-bar" style="width:${d.val/max*100}%;background:${col[d.s]}"></div></div>
+        <div class="fn-val">${moneyShort(d.val)}</div></div>`).join('')}</div></div>`;
+  }
+
+  function wWorkload(active){
+    const owners={}; active.forEach(p=>{const o=p.owner||'Unassigned';owners[o]=(owners[o]||0)+1;});
+    const arr=Object.entries(owners).sort((a,b)=>b[1]-a[1]); const max=Math.max(1,...arr.map(x=>x[1]));
+    return `<div class="panel"><h3>Workload by owner <span class="h-sub">active</span></h3><div class="wl">${arr.map(([o,n])=>`
+      <div class="wl-row"><span class="av-sm" style="background:${avColor(o)}">${initials(o)}</span>
+      <div class="wl-main"><div class="wl-top"><span>${esc(o)}</span><b>${n}</b></div>
+      <div class="wl-bar"><i style="width:${n/max*100}%;background:${avColor(o)}"></i></div></div></div>`).join('')||'<div class="empty">No active work.</div>'}</div></div>`;
+  }
+
+  function wUpcoming(active){
+    const up=active.filter(p=>p.due).sort((a,b)=>a.due.localeCompare(b.due)).slice(0,5).map(p=>{const d=dueInfo(p);
+      return `<div class="u" onclick="App.openDrawer(${p.id})"><div class="av-sm" style="background:${avColor(p.client)}">${initials(p.client)}</div>
+        <div class="ud"><div class="uc">${esc(p.client)}</div><div class="ut">${esc(p.title)}</div></div><span class="duechip ${d.cls}">${d.txt}</span></div>`;}).join('')
+      ||'<div class="empty">Nothing scheduled.</div>';
+    return `<div class="panel"><h3>Upcoming deliveries</h3><div class="upnext">${up}</div></div>`;
+  }
+
+  function wActivity(P){
+    const feed=[]; P.forEach(p=>p.notes.forEach(n=>feed.push({...n,client:p.client,pid:p.id})));
+    feed.sort((a,b)=>b.ts-a.ts);
+    const items=feed.slice(0,6).map(n=>`<div class="act" onclick="App.openDrawer(${n.pid})">
+      <span class="av-sm" style="background:${avColor(n.author)};width:30px;height:30px">${initials(n.author)}</span>
+      <div class="act-main"><div class="act-top"><b>${esc(n.author)}</b> · <span class="act-cl">${esc(shortClient(n.client))}</span><span class="act-t">${timeAgo(n.ts)}</span></div>
+      <div class="act-tx">${esc(n.text)}</div></div></div>`).join('')||'<div class="empty">No activity yet.</div>';
+    return `<div class="panel"><h3>Recent activity</h3><div class="actfeed">${items}</div></div>`;
+  }
+
+  /* ---------- REQUIREMENTS ---------- */
+  function filtered(){return state.projects.filter(p=>!search||(p.client+' '+p.title+' '+(p.desc||'')).toLowerCase().includes(search));}
+  function viewRequirements(){
+    let rows=filtered().sort((a,b)=>(a.seen-b.seen)||(a.due||'').localeCompare(b.due||''));
+    const body=!rows.length?'<tr><td colspan="9" class="empty">No matching requirements.</td></tr>':rows.map(p=>{const d=dueInfo(p),doc=p.docs[0];
+      return `<tr onclick="App.openDrawer(${p.id})">
+        <td class="c-req"><span class="prio-dot pd-${p.prio}"></span>${!p.seen?'<span class="badge-new">NEW</span>':''}${esc(p.title)}</td>
+        <td class="cell-cust">${esc(p.client)}</td>
+        <td class="cell-det">${esc(p.desc||'—')}</td>
+        <td>${doc?`<a class="linkbtn" href="${esc(doc.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${esc(doc.name)} ↗</a>`:'<span class="no-link">—</span>'}${p.docs.length>1?` <span class="no-link">+${p.docs.length-1}</span>`:''}</td>
+        <td>${esc(p.cat)}${p.cat==='API integration'?`<br><span class="no-link">${esc(p.integ)}</span>`:''}</td>
+        <td><span class="duechip ${d.cls}">${d.txt}</span><br><span class="no-link">${fmt(p.due)}${p.rev?' → '+fmt(p.rev):''}</span></td>
+        <td><span class="pill ${SCLASS[p.status]}">${p.status}</span></td>
+        <td>${p.owner?`<span class="av-sm" style="background:${avColor(p.owner)}" title="${esc(p.owner)}">${initials(p.owner)}</span>`:'<span class="no-link">—</span>'}</td>
+        <td>${money(p.amount)}<br><span class="no-link">${esc(p.comm)}</span></td></tr>`;}).join('');
+    return `<div class="tablecard"><div class="tscroll"><table><thead><tr>
+      <th>Requirement</th><th>Customer</th><th>Details</th><th>Link</th><th>Type</th><th>Delivery</th><th>Status</th><th>Owner</th><th>Commercial</th>
+      </tr></thead><tbody>${body}</tbody></table></div></div>`;
+  }
+
+  /* ---------- CLIENTS ---------- */
+  function viewClients(){
+    const names=[...new Set(filtered().map(p=>p.client))].sort();
+    if(!names.length)return '<div class="tablecard"><div class="empty">No clients match.</div></div>';
+    return `<div class="cards-grid">`+names.map(c=>{const ps=state.projects.filter(p=>p.client===c);
+      const open=ps.filter(p=>p.status!=='Delivered').length,over=ps.filter(isLate).length,val=ps.reduce((s,p)=>s+(+p.amount||0),0);
+      return `<div class="clientcard"><div class="ch"><div class="av" style="background:${avColor(c)}">${initials(c)}</div>
+        <div><b>${esc(c)}</b><span>${ps.length} project${ps.length>1?'s':''}</span></div></div>
+        <div class="cstat"><div><b>${open}</b>open</div><div><b style="color:var(--risk)">${over}</b>overdue</div><div><b>${moneyShort(val)}</b>value</div></div></div>`;
+    }).join('')+`</div>`;
+  }
+
+  /* ---------- USERS ---------- */
+  function viewUsers(){
+    const rows=state.users.map(u=>`<tr onclick="App.openUser('${u.id}')">
+      <td><div style="display:flex;align-items:center;gap:10px"><span class="av-sm" style="background:${avColor(u.name)}">${initials(u.name)}</span>
+        <div><div style="font-weight:650">${esc(u.name)}</div><div class="no-link">${esc(u.email)}</div></div></div></td>
+      <td><span class="rolepill role-${esc(u.role)}">${esc(u.role)}</span></td>
+      <td><div class="permchips">${PERMS.filter(p=>u.perms[p[0]]).map(p=>`<span class="pc">${p[1]}</span>`).join('')||'<span class="no-link">none</span>'}</div></td>
+      <td>${u.active?'<span class="pill done">Active</span>':'<span class="pill wait">Disabled</span>'}</td></tr>`).join('');
+    return `<div style="display:flex;justify-content:flex-end;margin-bottom:14px"><button class="btn primary" onclick="App.openUser()">+ Add user</button></div>
+      <div class="tablecard"><div class="tscroll"><table><thead><tr><th>User</th><th>Role</th><th>Permissions</th><th>Status</th></tr></thead>
+      <tbody>${rows}</tbody></table></div></div>`;
+  }
+
+  function viewSettings(){
+    return `<div class="panel" style="max-width:660px"><h3>Workspace</h3><div class="pb">
+      <div class="meta"><div><div class="k">Product</div>Omnicard — Delivery Console</div>
+      <div><div class="k">Stack</div>Node + Express · PostgreSQL · Docker</div>
+      <div><div class="k">Running on</div>localhost:5200</div><div><div class="k">Signed in as</div>${esc(state.me.name)} (${esc(state.me.role)})</div>
+      <div><div class="k">Users</div>${state.users.length}</div><div><div class="k">Projects tracked</div>${state.projects.length}</div></div>
+      <p style="color:var(--muted);font-size:13px;margin-top:16px">Data is stored in PostgreSQL and shared by everyone who logs in. Theme colours, logo, roles and fields can all be changed — just ask.</p>
+      </div></div>`;
+  }
+
+  /* ---------- DRAWER ---------- */
+  async function openDrawer(id){ openId=id; const p=state.projects.find(x=>x.id===id);
+    document.getElementById('drawerbg').classList.add('show'); document.getElementById('drawer').classList.add('show'); renderDrawer(id);
+    if(p&&!p.seen){ try{ await api.post(`/api/projects/${id}/seen`); p.seen=true; render(); }catch(e){} } }
+  function closeDrawer(){ openId=null; document.getElementById('drawerbg').classList.remove('show'); document.getElementById('drawer').classList.remove('show'); }
+  function renderDrawer(id){
+    const p=state.projects.find(x=>x.id===id); if(!p)return; const d=dueInfo(p); const canNote=can('add')||can('edit');
+    const links=p.docs.length?p.docs.map(x=>`<div class="docrow"><div class="di">${esc((x.name||'D')[0].toUpperCase())}</div>
+      <div class="dn">${esc(x.name||'Document')}<small>${esc(x.url)}</small></div>
+      ${x.url?`<a class="btn sm" href="${esc(x.url)}" target="_blank" rel="noopener">Open ↗</a>`:''}</div>`).join(''):'';
+    const brdRow=p.brd?`<div class="docrow brd-row"><div class="di brd-di">⬇</div>
+      <div class="dn">${esc(p.brd.filename)}<small>Uploaded BRD — stored in the dashboard</small></div>
+      <button class="btn sm" onclick="App.downloadBrd(${p.id})">Download</button></div>`:'';
+    const docs=(brdRow+links)||'<div class="no-link">No documents linked yet.</div>';
+    const notes=p.notes.length?p.notes.slice().sort((a,b)=>a.ts-b.ts).map(n=>`<div class="note">
+      <div class="nh"><span class="av-sm" style="background:${avColor(n.author)};width:22px;height:22px;font-size:10px">${initials(n.author)}</span>
+      <b>${esc(n.author)}</b><span>${fmtDT(n.ts)}</span></div><div class="nt">${esc(n.text)}</div></div>`).join(''):'<div class="no-link">No notes yet.</div>';
+    const actions=`<div class="dactions">
+      ${can('edit')&&p.status!==DONE?`<button class="btn primary sm" onclick="App.markDelivered(${p.id})">✓ Mark on production</button>`:''}
+      ${can('edit')?`<button class="btn sm" onclick="App.openReq(${p.id})">✎ Edit requirement</button>`:''}</div>`;
+    document.getElementById('drawer').innerHTML=`
+      <div class="dh"><div class="r1"><div><h2>${esc(p.client)}</h2><div class="sub">${esc(p.title)}</div></div><button class="x" onclick="App.closeDrawer()">×</button></div>
+        <div class="tags"><span class="pill ${SCLASS[p.status]}">${p.status}</span><span class="duechip ${d.cls}">${d.txt}</span>
+        <span class="pill wait">${esc(p.cat)}${p.cat==='API integration'?' · '+esc(p.integ):''}</span></div>
+        ${can('edit')?actions:''}</div>
+      <div class="dbody">
+        <div class="meta">
+          <div><div class="k">Delivery date</div>${fmt(p.due)}${p.rev?' → <b style="color:var(--prog)">'+fmt(p.rev)+'</b>':''}</div>
+          <div><div class="k">Owner</div>${esc(p.owner||'Unassigned')}</div>
+          <div><div class="k">Priority</div>${esc(p.prio)}</div>
+          <div><div class="k">Commercial</div>${money(p.amount)} · ${esc(p.comm)}</div>
+          ${p.reason?`<div style="grid-column:1/-1"><div class="k">Delay reason</div>${esc(p.reason)}</div>`:''}
+          ${p.desc?`<div style="grid-column:1/-1"><div class="k">Requirement</div>${esc(p.desc)}</div>`:''}
+        </div>
+        ${can('edit')?`<div class="sec">Quick status <select class="btn sm" onchange="App.setStatus(${p.id},this.value)">${STATUSES.map(s=>`<option ${s===p.status?'selected':''}>${s}</option>`).join('')}</select></div>`:''}
+        <div class="sec">Documents</div><div class="doclist">${docs}</div>
+        <div class="sec">Notes &amp; discussion</div><div class="notes">${notes}</div>
+        ${canNote?`<div class="addnote"><textarea id="newnote" placeholder="Add a note as ${esc(state.me.name)}…"></textarea>
+          <div style="display:flex;justify-content:flex-end"><button class="btn primary sm" onclick="App.addNote(${p.id})">Post note</button></div></div>`
+          :'<div class="no-link" style="margin-top:8px">You have view-only access — notes are disabled.</div>'}
+      </div>
+      <div class="df"><span>${can('delete')?`<button class="btn danger sm" onclick="App.del(${p.id})">Delete</button>`:''}</span></div>`;
+  }
+  async function mutate(fn,okMsg){ try{ await fn(); await refresh(); render(); if(okMsg)toast(okMsg); }catch(e){ toast(e.message,true); } }
+  function setStatus(id,v){ mutate(()=>api.patch(`/api/projects/${id}`,{status:v}),'Status updated'); }
+  function markDelivered(id){ mutate(()=>api.patch(`/api/projects/${id}`,{status:DONE}),'Marked on production'); }
+  function addNote(id){ const t=document.getElementById('newnote').value.trim(); if(!t)return;
+    mutate(()=>api.post(`/api/projects/${id}/notes`,{text:t}),'Note posted'); }
+  function del(id){ if(confirm('Delete this requirement?')) mutate(async()=>{await api.del(`/api/projects/${id}`);closeDrawer();},'Requirement deleted'); }
+
+  /* ---------- MODAL: requirement ---------- */
+  function openModal(html){document.getElementById('modal').innerHTML=html;document.getElementById('modalbg').classList.add('show');}
+  function closeModal(){document.getElementById('modalbg').classList.remove('show');}
+  function addDocRow(name,url){const id='d'+(docSeq++);document.getElementById('docedit').insertAdjacentHTML('beforeend',
+    `<div class="doceditrow" id="${id}"><input class="nm" placeholder="Name (e.g. BRD)" value="${esc(name||'')}"><input placeholder="https://…" value="${esc(url||'')}"><button onclick="document.getElementById('${id}').remove()">✕</button></div>`);}
+  function openReq(id){
+    if(id==null&&!can('add'))return; if(id!=null&&!can('edit'))return;
+    closeDrawer(); pendingBrd=null; const p=id!=null?state.projects.find(x=>x.id===id):null;
+    const ownerOpts='<option value="">— unassigned —</option>'+state.users.map(u=>`<option ${p&&p.owner===u.name?'selected':''}>${esc(u.name)}</option>`).join('');
+    const sel=(arr,v)=>arr.map(o=>`<option ${o===v?'selected':''}>${o}</option>`).join('');
+    const brdHint=p&&p.brd?('Current file: '+esc(p.brd.filename)+' — upload a new one to replace it.')
+      :'Upload the BRD and I\u2019ll auto-capture the customer, requirement, type, delivery date and amount below.';
+    openModal(`<div class="mhead"><h2>${p?'Edit Requirement':'New Requirement'}</h2><button class="x" onclick="App.closeModal()">×</button></div>
+      <div class="mbody">
+        <div class="field full brd-box">
+          <label>⚡ Auto-fill from BRD <span class="no-link">(PDF or Word .docx — optional)</span></label>
+          <div class="brd-drop">
+            <input type="file" id="f_brd" accept=".pdf,.docx" onchange="App.extractBrd()">
+            <div id="brdStatus" class="brd-status">${brdHint}</div>
+          </div>
+        </div>
+        <div class="field"><label>Customer *</label><input id="f_client" value="${esc(p?.client||'')}" placeholder="Client name"></div>
+        <div class="field"><label>Owner (tech)</label><select id="f_owner">${ownerOpts}</select></div>
+        <div class="field full"><label>Requirement name *</label><input id="f_title" value="${esc(p?.title||'')}" placeholder="Short title"></div>
+        <div class="field full"><label>What is the requirement</label><textarea id="f_desc" placeholder="Describe the change / integration…">${esc(p?.desc||'')}</textarea></div>
+        <div class="field"><label>Type *</label><select id="f_cat" onchange="App.toggleInteg()">${sel(['Customization','API integration'],p?.cat||'Customization')}</select></div>
+        <div class="field" id="integwrap"><label>Integration with</label><select id="f_integ">${sel(['ERPNext','Zoho Books','Tally','SAP','Other'],p?.integ||'ERPNext')}</select></div>
+        <div class="field"><label>Priority</label><select id="f_prio">${sel(['High','Medium','Low'],p?.prio||'Medium')}</select></div>
+        <div class="field"><label>Delivery date *</label><input id="f_due" type="date" value="${p?.due||''}"></div>
+        <div class="field"><label>Status</label><select id="f_status">${sel(STATUSES,p?.status||'Initial discussion')}</select></div>
+        <div class="field"><label>Revised date</label><input id="f_rev" type="date" value="${p?.rev||''}"></div>
+        <div class="field"><label>Commercial (₹)</label><input id="f_amount" type="number" value="${p?.amount||''}" placeholder="150000"></div>
+        <div class="field"><label>Commercial status</label><select id="f_comm">${sel(['Quoted','Signed off','Invoiced','Paid'],p?.comm||'Quoted')}</select></div>
+        <div class="field full"><label>Delay reason (if revised)</label><input id="f_reason" value="${esc(p?.reason||'')}" placeholder="optional"></div>
+        <div class="field full"><label>Documents &amp; links</label><div class="docedit" id="docedit"></div>
+          <button class="linklike" onclick="App.addDocRow()">+ Add document link</button></div>
+      </div>
+      <div class="mfoot"><button class="btn" onclick="App.closeModal()">Cancel</button><button class="btn primary" onclick="App.saveReq('${p?p.id:''}')">Save</button></div>`);
+    if(!p)document.getElementById('f_due').value=new Date(Date.now()+12096e5).toISOString().slice(0,10);
+    (p&&p.docs.length?p.docs:[{name:'BRD'}]).forEach(d=>addDocRow(d.name,d.url));
+    toggleInteg();
+  }
+  function toggleInteg(){const w=document.getElementById('integwrap');if(w)w.style.display=document.getElementById('f_cat').value==='API integration'?'flex':'none';}
+  function saveReq(id){
+    const g=i=>document.getElementById(i).value.trim();
+    if(!g('f_client')||!g('f_title')||!g('f_due')){toast('Customer, requirement name and delivery date are required.',true);return;}
+    const docs=[...document.querySelectorAll('#docedit .doceditrow')].map(r=>{const i=r.querySelectorAll('input');return{name:i[0].value.trim(),url:i[1].value.trim()};}).filter(d=>d.name||d.url);
+    const body={client:g('f_client'),owner:g('f_owner'),title:g('f_title'),desc:g('f_desc'),cat:g('f_cat'),
+      integ:g('f_integ'),prio:g('f_prio'),due:g('f_due'),status:g('f_status'),rev:g('f_rev'),amount:g('f_amount'),comm:g('f_comm'),reason:g('f_reason'),docs};
+    if(pendingBrd&&pendingBrd.fileId)body.brdFileId=pendingBrd.fileId;
+    mutate(async()=>{ if(id)await api.put(`/api/projects/${id}`,body); else await api.post('/api/projects',body); pendingBrd=null; closeModal(); if(route==='overview')route='requirements'; },'Saved');
+  }
+  async function extractBrd(){
+    const inp=document.getElementById('f_brd'); const file=inp&&inp.files&&inp.files[0]; if(!file)return;
+    const st=document.getElementById('brdStatus'); st.className='brd-status loading'; st.textContent='Reading '+file.name+' …';
+    const fd=new FormData(); fd.append('file',file);
+    try{
+      const r=await fetch('/api/extract',{method:'POST',headers:api.token?{Authorization:'Bearer '+api.token}:{},body:fd});
+      const data=await r.json().catch(()=>({})); if(!r.ok)throw new Error(data.error||'Upload failed');
+      pendingBrd={fileId:data.fileId,filename:data.filename};
+      const f=data.fields||{};
+      const setv=(id,v)=>{const el=document.getElementById(id); if(el&&v!=null&&v!=='')el.value=v;};
+      setv('f_client',f.client); setv('f_title',f.title); setv('f_desc',f.desc);
+      if(f.cat){const c=document.getElementById('f_cat'); if(c){c.value=f.cat; toggleInteg();}}
+      if(f.cat==='API integration')setv('f_integ',f.integ);
+      setv('f_prio',f.prio); setv('f_due',f.due); setv('f_amount',f.amount);
+      if(f.comm){const cm=document.getElementById('f_comm'); if(cm)cm.value=f.comm;}
+      const keys=['client','title','desc','due','amount']; let filled=keys.filter(k=>f[k]!==''&&f[k]!=null).length;
+      if(f.cat==='API integration'&&f.integ)filled++;
+      if(data.note){ st.className='brd-status warn'; st.textContent=data.note; }
+      else{ st.className='brd-status ok'; st.textContent='✓ Captured from '+esc(data.filename)+' — '+filled+' field'+(filled!==1?'s':'')+' filled in. Please review everything below before saving.'; }
+    }catch(e){ st.className='brd-status err'; st.textContent=e.message; pendingBrd=null; }
+  }
+  async function downloadBrd(id){
+    try{
+      const r=await fetch(`/api/projects/${id}/brd`,{headers:api.token?{Authorization:'Bearer '+api.token}:{}});
+      if(!r.ok)throw new Error('Download failed');
+      const blob=await r.blob(); const cd=r.headers.get('Content-Disposition')||''; const m=cd.match(/filename="(.+?)"/);
+      const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download=m?m[1]:'brd';
+      document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+    }catch(e){ toast(e.message,true); }
+  }
+
+  /* ---------- MODAL: user ---------- */
+  function openUser(id){
+    if(!can('manage'))return; const u=id?state.users.find(x=>x.id==id):null;
+    const roleOpts=Object.keys(ROLE_DEFAULTS).map(r=>`<option ${u&&u.role===r?'selected':''}>${r}</option>`).join('');
+    const perms=u?u.perms:{...ROLE_DEFAULTS['Viewer']};
+    const toggles=PERMS.map(p=>`<div class="perm-tog ${perms[p[0]]?'on':''}" data-perm="${p[0]}" onclick="this.classList.toggle('on')">${p[1]}</div>`).join('');
+    openModal(`<div class="mhead"><h2>${u?'Edit User':'Add User'}</h2><button class="x" onclick="App.closeModal()">×</button></div>
+      <div class="mbody">
+        <div class="field"><label>Name *</label><input id="u_name" value="${esc(u?.name||'')}" placeholder="Full name"></div>
+        <div class="field"><label>Email *</label><input id="u_email" value="${esc(u?.email||'')}" placeholder="name@omnicard.app"></div>
+        <div class="field"><label>Role</label><select id="u_role" onchange="App.rolePreset()">${roleOpts}</select></div>
+        <div class="field"><label>Status</label><select id="u_active"><option ${u&&!u.active?'':'selected'}>Active</option><option ${u&&!u.active?'selected':''}>Disabled</option></select></div>
+        ${!u?`<div class="field full"><label>Temporary password</label><input id="u_pw" value="omnicard@123"></div>`:''}
+        <div class="field full"><label>Permissions <span class="no-link">(role sets defaults — adjust individually)</span></label><div class="perm-matrix" id="permMatrix">${toggles}</div></div>
+      </div>
+      <div class="mfoot">${u&&u.id!=state.me.id?`<button class="btn danger" onclick="App.delUser('${u.id}')">Remove</button>`:'<span></span>'}
+        <div style="display:flex;gap:10px"><button class="btn" onclick="App.closeModal()">Cancel</button><button class="btn primary" onclick="App.saveUser('${u?u.id:''}')">Save</button></div></div>`);
+  }
+  function rolePreset(){const r=document.getElementById('u_role').value,def=ROLE_DEFAULTS[r]||{};
+    document.querySelectorAll('#permMatrix .perm-tog').forEach(t=>t.classList.toggle('on',!!def[t.dataset.perm]));}
+  function saveUser(id){
+    const name=document.getElementById('u_name').value.trim(),email=document.getElementById('u_email').value.trim();
+    if(!name||!email){toast('Name and email are required.',true);return;}
+    const role=document.getElementById('u_role').value,active=document.getElementById('u_active').value==='Active';
+    const perms={};document.querySelectorAll('#permMatrix .perm-tog').forEach(t=>perms[t.dataset.perm]=t.classList.contains('on')?1:0);
+    const body={name,email,role,active,perms}; const pwEl=document.getElementById('u_pw'); if(pwEl)body.password=pwEl.value;
+    mutate(async()=>{ if(id)await api.put(`/api/users/${id}`,body); else await api.post('/api/users',body); closeModal(); },'User saved');
+  }
+  function delUser(id){ if(confirm('Remove this user?')) mutate(async()=>{await api.del(`/api/users/${id}`);closeModal();},'User removed'); }
+
+  /* ---------- wire up ---------- */
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeModal();closeDrawer();}});
+  document.getElementById('modalbg').addEventListener('click',e=>{if(e.target.id==='modalbg')closeModal();});
+  document.querySelectorAll('.nav-item').forEach(n=>n.addEventListener('click',()=>go(n.dataset.route)));
+  boot();
+
+  return {login,logout,go,onSearch,openDrawer,closeDrawer,setStatus,markDelivered,addNote,del,
+    openReq,closeModal,addDocRow,toggleInteg,saveReq,extractBrd,downloadBrd,openUser,rolePreset,saveUser,delUser};
+})();

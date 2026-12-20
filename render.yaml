@@ -1,0 +1,25 @@
+# Render Blueprint — deploys the Omnicard Delivery Console (web app + PostgreSQL).
+# In Render: New + → Blueprint → connect this repo → Apply. Everything below is created automatically.
+services:
+  - type: web
+    name: omnicard-delivery
+    runtime: docker
+    plan: free
+    dockerfilePath: ./app/Dockerfile
+    dockerContext: ./app
+    healthCheckPath: /
+    envVars:
+      - key: JWT_SECRET
+        generateValue: true          # Render generates a strong secret
+      - key: DATABASE_URL
+        fromDatabase:
+          name: omnicard-db
+          property: connectionString
+      # To turn on AI auto-capture later, add ANTHROPIC_API_KEY in the Render dashboard
+      # (Environment tab). Until then the app runs fine with AI auto-fill off.
+
+databases:
+  - name: omnicard-db
+    plan: free
+    databaseName: omnicard
+    user: omnicard

@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Omnicard · Delivery Console</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+<!-- LOGIN -->
+<div class="login" id="login">
+  <div class="login-card">
+    <div class="login-brand">
+      <div class="brand-mark lg"><svg viewBox="0 0 32 32" fill="none"><rect x="3" y="7" width="26" height="18" rx="4" fill="#fff" opacity=".2"/><rect x="3" y="10.5" width="26" height="3.4" fill="#fff" opacity=".95"/><rect x="6.5" y="18" width="9" height="2.6" rx="1.3" fill="#fff" opacity=".8"/></svg></div>
+      <div><b>Omnicard</b><span>Delivery Console</span></div>
+    </div>
+    <h2>Sign in</h2>
+    <div class="login-err" id="loginErr"></div>
+    <label>Email</label>
+    <input id="le" type="email" placeholder="you@omnicard.app" autocomplete="username" />
+    <label>Password</label>
+    <input id="lp" type="password" placeholder="••••••••" autocomplete="current-password" onkeydown="if(event.key==='Enter')App.login()" />
+    <button class="btn primary block" onclick="App.login()">Sign in</button>
+    <div class="login-hint" id="loginHint"></div>
+  </div>
+</div>
+
+<!-- APP -->
+<div class="app" id="appRoot" style="display:none">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <div class="brand-mark"><svg viewBox="0 0 32 32" fill="none"><rect x="3" y="7" width="26" height="18" rx="4" fill="#fff" opacity=".18"/><rect x="3" y="10.5" width="26" height="3.4" fill="#fff" opacity=".9"/><rect x="6.5" y="18" width="9" height="2.6" rx="1.3" fill="#fff" opacity=".75"/></svg></div>
+      <div class="brand-txt"><b>Omnicard</b><span>Delivery Console</span></div>
+    </div>
+    <nav class="nav">
+      <div class="nav-label">Main</div>
+      <a class="nav-item" data-route="overview"><svg viewBox="0 0 24 24"><path d="M3 3h8v8H3zM13 3h8v5h-8zM13 10h8v11h-8zM3 13h8v8H3z"/></svg>Overview</a>
+      <a class="nav-item" data-route="requirements"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 10h16M4 15h10M4 20h10"/></svg>Requirements</a>
+      <a class="nav-item" data-route="clients"><svg viewBox="0 0 24 24"><path d="M4 21V7l8-4 8 4v14M9 21v-6h6v6M9 11h0M15 11h0"/></svg>Clients</a>
+      <div class="nav-label admin-only">Admin</div>
+      <a class="nav-item admin-only" data-route="users"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.87M16 3.13A4 4 0 0 1 16 11"/></svg>Users &amp; Permissions</a>
+      <a class="nav-item admin-only" data-route="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>Settings</a>
+    </nav>
+    <div class="side-user" id="sideUser"></div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <button class="icon-btn only-mobile" onclick="document.getElementById('sidebar').classList.toggle('open')">☰</button>
+      <div class="page-head"><h1 id="pageTitle">Overview</h1><p id="pageSub"></p></div>
+      <div class="top-actions">
+        <div class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>
+          <input type="search" id="gsearch" placeholder="Search…" oninput="App.onSearch(this.value)" /></div>
+        <button class="btn primary" id="addBtn" onclick="App.openReq()">+ New Requirement</button>
+      </div>
+    </header>
+    <main class="content" id="content"></main>
+  </div>
+</div>
+
+<div class="drawer-bg" id="drawerbg" onclick="App.closeDrawer()"></div>
+<aside class="drawer" id="drawer"></aside>
+<div class="modal-bg" id="modalbg"><div class="modal" id="modal"></div></div>
+<div class="toast" id="toast"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

@@ -11,6 +11,8 @@ const pool = new Pool({ connectionString: DB_URL, ssl: useSSL ? { rejectUnauthor
 const ROLE_DEFAULTS = {
   'CTO':          { view:1, add:1, edit:1, delete:0, manage:1 },
   'Product Head': { view:1, add:1, edit:1, delete:0, manage:1 },
+  // Sales: can create & work on their OWN leads only (ownonly scopes every view to what they created).
+  'Sales':        { view:1, add:1, edit:1, delete:0, manage:0, ownonly:1 },
 };
 const DEFAULT_PASSWORD = 'omnicard@123';
 
@@ -61,6 +63,9 @@ async function init() {
   await pool.query(`ALTER TABLE projects ADD COLUMN IF NOT EXISTS folder TEXT NOT NULL DEFAULT ''`);
   // Soft delete: a deleted deliverable keeps its row (goes to "Deleted items") until permanently removed.
   await pool.query(`ALTER TABLE projects ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ`);
+  // Creator = who added the lead (mandatory). Backfill existing rows to Ankan (only blanks).
+  await pool.query(`ALTER TABLE projects ADD COLUMN IF NOT EXISTS creator TEXT`);
+  await pool.query(`UPDATE projects SET creator='Ankan' WHERE creator IS NULL OR creator=''`);
 
   await pool.query(`CREATE TABLE IF NOT EXISTS documents (
     id SERIAL PRIMARY KEY,
@@ -108,6 +113,7 @@ async function seed() {
   const users = [
     ['Ankan', 'ankan@omnicard.app', 'Product Head'],
     ['Abhinav', 'abhinav@omnicard.app', 'CTO'],
+    ['Roshni Khatri', 'roshni.khatri@omnicard.in', 'Sales'],
   ];
   for (const [name, email, role] of users) {
     await pool.query(

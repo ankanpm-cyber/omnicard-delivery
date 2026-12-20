@@ -30,7 +30,7 @@ function mapProject(x, docs, notes, brds, files) {
   return {
     id:x.id, client:x.client, owner:x.owner, cat:x.cat, integ:x.integ, title:x.title, desc:x.descr,
     prio:x.prio, amount:Number(x.amount)||0, comm:x.comm, due:x.due, status:x.status, rev:x.rev,
-    reason:x.reason, seen:x.seen, created:x.created, dueKind:x.due_kind||'Tentative', folder:x.folder||'',
+    reason:x.reason, seen:x.seen, created:x.created, creator:x.creator||'', dueKind:x.due_kind||'Tentative', folder:x.folder||'',
     deletedAt:x.deleted_at||null,
     reqs: Array.isArray(x.reqs) ? x.reqs : [],
     brd: brd ? { id:brd.id, filename:brd.filename } : null,
@@ -40,13 +40,16 @@ function mapProject(x, docs, notes, brds, files) {
                 .sort((a,b)=>a.ts-b.ts),
   };
 }
-async function getProjects(deleted = false) {
+async function getProjects(deleted = false, user = null) {
   const p = (await pool.query(`SELECT * FROM projects WHERE deleted_at IS ${deleted ? 'NOT NULL' : 'NULL'} ORDER BY id`)).rows;
   const docs = (await pool.query('SELECT * FROM documents')).rows;
   const notes = (await pool.query('SELECT * FROM notes')).rows;
   const brds = (await pool.query('SELECT id,project_id,filename FROM brd_files WHERE project_id IS NOT NULL')).rows;
   const files = (await pool.query('SELECT id,project_id,filename FROM doc_files WHERE project_id IS NOT NULL')).rows;
-  return p.map(x => mapProject(x, docs, notes, brds, files));
+  let list = p.map(x => mapProject(x, docs, notes, brds, files));
+  // Own-only users (Sales) see only the leads they created.
+  if (user && user.perms && user.perms.ownonly) list = list.filter(pr => pr.creator === user.name);
+  return list;
 }
 async function getProject(id) {
   const p = (await pool.query('SELECT * FROM projects WHERE id=$1', [id])).rows[0];
@@ -66,7 +69,13 @@ async function attachBrd(pid, brdFileId) {
   await pool.query('DELETE FROM brd_files WHERE project_id=$1', [pid]);
   await pool.query('UPDATE brd_files SET project_id=$1 WHERE id=$2', [pid, fid]);
 }
-async function upsertProject(id, b) {
+// Own-only users may touch only the leads they created.
+async function canTouch(req, pid) {
+  if (!req.user.perms || !req.user.perms.ownonly) return true;
+  const r = await pool.query('SELECT creator FROM projects WHERE id=$1', [pid]);
+  return !!(r.rows[0] && r.rows[0].creator === req.user.name);
+}
+async function upsertProject(id, b, creatorName) {
   const cat = b.cat || 'Customization';
   const hasApi = cat !== 'Customization'; // 'API integration' or 'Customization + API integration'
   const reqs = JSON.stringify(Array.isArray(b.reqs) ? b.reqs.map(t => String(t).trim()).filter(Boolean) : []);
@@ -80,9 +89,9 @@ async function upsertProject(id, b) {
       amount=$8,comm=$9,due=$10,status=$11,rev=$12,reason=$13,reqs=$14,due_kind=$15,folder=$16 WHERE id=$17`, [...v, reqs, dueKind, folder, id]);
     pid = id;
   } else {
-    const r = await pool.query(`INSERT INTO projects(client,owner,cat,integ,title,descr,prio,amount,comm,due,status,rev,reason,reqs,due_kind,folder,seen,created)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,false,$17) RETURNING id`,
-      [...v, reqs, dueKind, folder, new Date().toISOString().slice(0,10)]);
+    const r = await pool.query(`INSERT INTO projects(client,owner,cat,integ,title,descr,prio,amount,comm,due,status,rev,reason,reqs,due_kind,folder,seen,created,creator)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,false,$17,$18) RETURNING id`,
+      [...v, reqs, dueKind, folder, new Date().toISOString().slice(0,10), creatorName || 'Ankan']);
     pid = r.rows[0].id;
   }
   await pool.query('DELETE FROM documents WHERE project_id=$1', [pid]);
@@ -120,16 +129,20 @@ app.post('/api/me/password', auth, async (req, res) => {
 });
 
 /* ---------- projects ---------- */
-app.get('/api/projects', auth, async (req, res) => res.json(await getProjects()));
+app.get('/api/projects', auth, async (req, res) => res.json(await getProjects(false, req.user)));
 
 app.post('/api/projects', auth, perm('add'), async (req, res) => {
   if (!req.body.title || !String(req.body.title).trim())
     return res.status(400).json({ error: 'Deliverable name is required' });
-  res.json(await upsertProject(null, req.body));
+  res.json(await upsertProject(null, req.body, req.user.name));
 });
-app.put('/api/projects/:id', auth, perm('edit'), async (req, res) => res.json(await upsertProject(+req.params.id, req.body)));
+app.put('/api/projects/:id', auth, perm('edit'), async (req, res) => {
+  if (!(await canTouch(req, +req.params.id))) return res.status(403).json({ error: 'You can only edit leads you created' });
+  res.json(await upsertProject(+req.params.id, req.body));
+});
 
 app.patch('/api/projects/:id', auth, perm('edit'), async (req, res) => {
+  if (!(await canTouch(req, +req.params.id))) return res.status(403).json({ error: 'You can only edit leads you created' });
   const id = +req.params.id, fields = [], vals = []; let i = 1;
   for (const k of ['status','rev','reason']) if (k in req.body) { fields.push(`${k}=$${i++}`); vals.push(req.body[k]); }
   if (fields.length) { vals.push(id); await pool.query(`UPDATE projects SET ${fields.join(',')} WHERE id=$${i}`, vals); }

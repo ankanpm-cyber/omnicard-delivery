@@ -12,12 +12,13 @@ const App = (() => {
   const PERMS=[['view','View'],['add','Add requirements'],['edit','Edit & update'],['delete','Delete'],['manage','Manage users']];
   const ROLE_DEFAULTS={
     'CTO':{view:1,add:1,edit:1,delete:1,manage:1},
-    'Product Head':{view:1,add:1,edit:1,delete:1,manage:1}
+    'Product Head':{view:1,add:1,edit:1,delete:1,manage:1},
+    'Sales':{view:1,add:1,edit:1,delete:0,manage:0,ownonly:1}
   };
   const AV=['#6366f1','#0891b2','#d946ef','#f59e0b','#10b981','#ef4444','#8b5cf6','#14b8a6'];
 
   const state={ me:null, users:[], projects:[] };
-  let route='overview', search='', openId=null, docSeq=0, reqSeq=0, pendingBrd=null, board='pipeline', ownerFilter='';
+  let route='overview', search='', openId=null, docSeq=0, reqSeq=0, pendingBrd=null, board='pipeline', ownerFilter='', scope='all';
   const CLOSED_COMM=['Signed off','Invoiced','Paid'];
   const isDealClosed=p=>CLOSED_COMM.includes(p.comm);
 
@@ -234,8 +235,11 @@ const App = (() => {
   function viewRequirements(){
     const ofilt=p=>!ownerFilter||(ownerFilter==='__un'?!p.owner:p.owner===ownerFilter);
     const base=filtered().filter(ofilt);
-    const pipe=base.filter(p=>!isDealClosed(p));
-    const closed=base.filter(isDealClosed);
+    const myName=state.me&&state.me.name;
+    // "Pending with me" = I'm the owner and it's not yet live (On production).
+    const scoped = scope==='mine' ? base.filter(p=>p.owner===myName && p.status!==DONE) : base;
+    const pipe=scoped.filter(p=>!isDealClosed(p));
+    const closed=scoped.filter(isDealClosed);
     const set=(board==='closed'?closed:pipe).slice();
     const rows=board==='closed'
       ? set.sort((a,b)=>((isLate(b)?1:0)-(isLate(a)?1:0))||((a.due||'9999-99-99').localeCompare(b.due||'9999-99-99')))
@@ -257,13 +261,17 @@ const App = (() => {
           <button class="${board==='closed'?'on':''}" onclick="App.setBoard('closed')">✅ Closed deals <span>${closed.length}</span></button>
           <button class="${board!=='closed'?'on':''}" onclick="App.setBoard('pipeline')">🗂 Pipeline <span>${pipe.length}</span></button>
         </div>
+        ${!can('ownonly')?`<div class="boardseg scopeseg">
+          <button class="${scope!=='mine'?'on':''}" onclick="App.setScope('all')">All deliverables</button>
+          <button class="${scope==='mine'?'on':''}" onclick="App.setScope('mine')">Pending with me</button>
+        </div>`:''}
         <label class="ownerfilt">Owner ${ownerSel}</label>
       </div>
       <div class="boardkpis">${kpis}</div></div>
       <div class="boardnote ${board==='closed'?'bn-closed':'bn-pipe'}">${board==='closed'
         ? '✓ Deal closed — signed off, invoiced or paid. Delivery dates are committed, so overdue items need action first.'
         : '○ Deal not closed yet — not quoted or only quoted. Timelines here are still tentative.'}</div>`;
-    const body=!rows.length?`<tr><td colspan="8" class="empty">No deliverables in this board${search?' match your search':''}.</td></tr>`:rows.map(p=>{const d=dueInfo(p);
+    const body=!rows.length?`<tr><td colspan="9" class="empty">No deliverables in this board${search?' match your search':''}.</td></tr>`:rows.map(p=>{const d=dueInfo(p);
       return `<tr onclick="App.openDrawer(${p.id})">
         <td class="c-req"><span class="prio-dot pd-${p.prio}"></span>${!p.seen?'<span class="badge-new">NEW</span>':''}${esc(p.title)}</td>
         <td class="cell-cust">${esc(p.client)||'<span class="no-link">— not set —</span>'}</td>
@@ -271,14 +279,16 @@ const App = (() => {
         <td><span class="duechip ${d.cls}">${d.txt}</span><br><span class="no-link">${fmt(p.due)}${p.rev?' → '+fmt(p.rev):''}</span>${p.due?`<br><span class="datekind dk-${p.dueKind}">${esc(p.dueKind||'Tentative')}</span>`:''}</td>
         <td><span class="pill ${SCLASS[p.status]}">${p.status}</span></td>
         <td>${p.owner?`<span style="display:inline-flex;align-items:center;gap:7px"><span class="av-sm" style="background:${avColor(p.owner)}">${initials(p.owner)}</span>${esc(p.owner)}</span>`:'<span class="no-link">— not assigned —</span>'}</td>
+        <td>${p.creator?`<span style="display:inline-flex;align-items:center;gap:7px"><span class="av-sm" style="background:${avColor(p.creator)}">${initials(p.creator)}</span>${esc(p.creator)}</span>`:'<span class="no-link">—</span>'}</td>
         <td>${money(p.amount)}<br><span class="no-link">${esc(p.comm)}</span></td>
         <td class="cell-link">${p.brd?`<button class="btn sm" onclick="event.stopPropagation();App.downloadBrd(${p.id})" title="Download ${esc(p.brd.filename)}">⬇ Download BRD</button>`:(p.files&&p.files.length?`<button class="btn sm" onclick="event.stopPropagation();App.downloadFile(${p.files[0].id})" title="Download ${esc(p.files[0].filename)}">⬇ Download BRD</button>`:'')}${p.folder?`<a class="btn sm" href="${esc(p.folder)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="Open the mother folder in OneDrive">📁 Mother folder</a>`:''}${(!p.brd&&!(p.files&&p.files.length)&&!p.folder)?'<span class="no-link">—</span>':''}</td></tr>`;}).join('');
     return `${seg}<div class="tablecard"><div class="tscroll"><table><thead><tr>
-      <th>Deliverable</th><th>Customer</th><th>Type</th><th>Delivery</th><th>Status</th><th>Owner</th><th>Commercial</th><th>Documents</th>
+      <th>Deliverable</th><th>Customer</th><th>Type</th><th>Delivery</th><th>Status</th><th>Owner</th><th>Creator</th><th>Commercial</th><th>Documents</th>
       </tr></thead><tbody>${body}</tbody></table></div></div>`;
   }
   function setBoard(b){ board=b; render(); }
   function setOwnerFilter(v){ ownerFilter=v; render(); }
+  function setScope(v){ scope=v; render(); }
 
   /* ---------- CLIENTS ---------- */
   function viewClients(){
@@ -371,6 +381,7 @@ const App = (() => {
         <div class="meta">
           <div><div class="k">Delivery date</div>${fmt(p.due)}${p.rev?' → <b style="color:var(--prog)">'+fmt(p.rev)+'</b>':''} <span class="datekind dk-${p.dueKind}">${esc(p.dueKind||'Tentative')}</span></div>
           <div><div class="k">Owner</div>${esc(p.owner||'Unassigned')}</div>
+          <div><div class="k">Creator</div>${esc(p.creator||'—')}</div>
           <div><div class="k">Priority</div>${esc(p.prio)}</div>
           <div><div class="k">Commercial</div>${money(p.amount)} · ${esc(p.comm)}</div>
           ${p.reason?`<div style="grid-column:1/-1"><div class="k">Delay reason</div>${esc(p.reason)}</div>`:''}
@@ -423,7 +434,7 @@ const App = (() => {
   function openReq(id){
     if(id==null&&!can('add'))return; if(id!=null&&!can('edit'))return;
     closeDrawer(); pendingBrd=null; const p=id!=null?state.projects.find(x=>x.id===id):null;
-    const ownerOpts='<option value="">— unassigned —</option>'+state.users.map(u=>`<option ${p&&p.owner===u.name?'selected':''}>${esc(u.name)}</option>`).join('');
+    const ownerOpts='<option value="">— unassigned —</option>'+state.users.map(u=>`<option ${(p?p.owner===u.name:(can('ownonly')&&state.me&&state.me.name===u.name))?'selected':''}>${esc(u.name)}</option>`).join('');
     const clientOpts=[...new Set(state.projects.map(x=>x.client).filter(Boolean))].sort().map(c=>`<option value="${esc(c)}"></option>`).join('');
     const sel=(arr,v)=>arr.map(o=>`<option ${o===v?'selected':''}>${o}</option>`).join('');
     const brdHint=p&&p.brd?('Current file: '+esc(p.brd.filename)+' — upload a new one to replace it.')
@@ -574,6 +585,8 @@ const App = (() => {
     if(!name||!email){toast('Name and email are required.',true);return;}
     const role=document.getElementById('u_role').value,active=document.getElementById('u_active').value==='Active';
     const perms={};document.querySelectorAll('#permMatrix .perm-tog').forEach(t=>perms[t.dataset.perm]=t.classList.contains('on')?1:0);
+    // "own-only" visibility (Sales) isn't a toggle — carry it from the role's defaults.
+    perms.ownonly=(ROLE_DEFAULTS[role]&&ROLE_DEFAULTS[role].ownonly)?1:0;
     const body={name,email,role,active,perms}; const pwEl=document.getElementById('u_pw'); if(pwEl)body.password=pwEl.value;
     mutate(async()=>{ if(id)await api.put(`/api/users/${id}`,body); else await api.post('/api/users',body); closeModal(); },'User saved');
   }
@@ -603,5 +616,5 @@ const App = (() => {
   boot();
 
   return {login,logout,go,onSearch,openDrawer,closeDrawer,setStatus,markDelivered,addNote,del,
-    openReq,closeModal,addDocRow,addReqRow,toggleInteg,saveReq,extractBrd,downloadBrd,uploadDoc,removeUpload,downloadFile,setBoard,setOwnerFilter,openUser,rolePreset,saveUser,delUser,openPw,savePw,restoreDel,purgeDel};
+    openReq,closeModal,addDocRow,addReqRow,toggleInteg,saveReq,extractBrd,downloadBrd,uploadDoc,removeUpload,downloadFile,setBoard,setOwnerFilter,setScope,openUser,rolePreset,saveUser,delUser,openPw,savePw,restoreDel,purgeDel};
 })();

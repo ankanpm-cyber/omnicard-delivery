@@ -6,15 +6,15 @@ const App = (() => {
   const SCLASS={'Initial discussion':'wait','BRD sent':'sky','Proposal sent':'new','Deal closed':'uat','Handed to tech':'indigo','Development started':'prog','On UAT':'teal','On production':'done'};
   const PERMS=[['view','View'],['add','Add requirements'],['edit','Edit & update'],['delete','Delete'],['manage','Manage users']];
   const ROLE_DEFAULTS={
-    'Admin':{view:1,add:1,edit:1,delete:1,manage:1},
-    'Product Manager':{view:1,add:1,edit:1,delete:0,manage:0},
-    'Developer':{view:1,add:0,edit:1,delete:0,manage:0},
-    'Viewer':{view:1,add:0,edit:0,delete:0,manage:0}
+    'CTO':{view:1,add:1,edit:1,delete:1,manage:1},
+    'Product Head':{view:1,add:1,edit:1,delete:1,manage:1}
   };
   const AV=['#6366f1','#0891b2','#d946ef','#f59e0b','#10b981','#ef4444','#8b5cf6','#14b8a6'];
 
   const state={ me:null, users:[], projects:[] };
-  let route='overview', search='', openId=null, docSeq=0, pendingBrd=null;
+  let route='overview', search='', openId=null, docSeq=0, reqSeq=0, pendingBrd=null, board='pipeline', ownerFilter='';
+  const CLOSED_COMM=['Signed off','Invoiced','Paid'];
+  const isDealClosed=p=>CLOSED_COMM.includes(p.comm);
 
   /* ---------- api ---------- */
   const api={
@@ -46,6 +46,9 @@ const App = (() => {
   function dueInfo(r){if(r.status===DONE)return{cls:'due-done',txt:'Live'};if(!r.due)return{cls:'due-ok',txt:'no date'};
     const n=daysTo(r.due);if(n<0)return{cls:'due-late',txt:Math.abs(n)+'d overdue'};if(n===0)return{cls:'due-soon',txt:'due today'};
     if(n<=7)return{cls:'due-soon',txt:'in '+n+'d'};return{cls:'due-ok',txt:'in '+n+'d'};}
+  const CATS=['Customization','API integration','Customization + API integration'];
+  function catShort(c){return c==='Customization + API integration'?'Custom + API':c;}
+  function catHasApi(c){return c&&c!=='Customization';}
   function timeAgo(ts){const s=(Date.now()-ts)/1000;if(s<3600)return Math.max(1,Math.floor(s/60))+'m ago';
     if(s<86400)return Math.floor(s/3600)+'h ago';if(s<604800)return Math.floor(s/86400)+'d ago';return fmt(new Date(ts).toISOString().slice(0,10));}
   function toast(msg,err){const t=document.getElementById('toast');t.textContent=msg;t.className='toast show'+(err?' err':'');setTimeout(()=>t.className='toast',2200);}
@@ -58,7 +61,7 @@ const App = (() => {
   }
   async function refresh(){ const [p,u]=await Promise.all([api.get('/api/projects'),api.get('/api/users')]); state.projects=p; state.users=u; }
   function showLogin(){ document.getElementById('login').style.display='grid'; document.getElementById('appRoot').style.display='none';
-    document.getElementById('loginHint').innerHTML='<b>Demo accounts</b> (password <b>omnicard@123</b>):<br>cto@omnicard.app · Admin<br>ankan@omnicard.app · Product Manager<br>rahul@omnicard.app · Developer'; }
+    document.getElementById('loginHint').innerHTML='<b>Accounts</b> (password <b>omnicard@123</b>):<br>abhinav@omnicard.app · CTO<br>ankan@omnicard.app · Product Head'; }
   function showApp(){ document.getElementById('login').style.display='none'; document.getElementById('appRoot').style.display='flex'; }
   async function login(){
     const email=document.getElementById('le').value.trim(), password=document.getElementById('lp').value;
@@ -82,7 +85,7 @@ const App = (() => {
   function go(r){ route=r; search=''; document.getElementById('gsearch').value=''; document.getElementById('sidebar').classList.remove('open'); render(); }
   function onSearch(v){ search=v.toLowerCase(); if(route==='requirements'||route==='clients')render(); else{ route='requirements'; render(); } }
 
-  const TITLES={overview:['Overview','Delivery health at a glance'],requirements:['Requirements','All customization & integration projects'],
+  const TITLES={overview:['Overview','Delivery health at a glance'],requirements:['Deliverables','Pipeline vs closed deals — split by commercial status'],
     clients:['Clients','Projects grouped by customer'],users:['Users & Permissions','Control who can see and do what'],settings:['Settings','Workspace configuration']};
 
   function render(){
@@ -120,7 +123,21 @@ const App = (() => {
     return kpis
       + `<div class="g21">${wTimeline(active)}${wGauge(active)}</div>`
       + `<div class="g3">${wFunnel(P)}${wDonut(P)}${wWorkload(active)}</div>`
+      + wStageAmount(P)
       + `<div class="g2">${wUpcoming(active)}${wActivity(P)}</div>`;
+  }
+
+  function wStageAmount(P){
+    const rows=STATUSES.map(s=>({s,val:P.filter(p=>p.status===s).reduce((a,p)=>a+(+p.amount||0),0),n:P.filter(p=>p.status===s).length})).filter(x=>x.n);
+    const max=Math.max(1,...rows.map(r=>r.val));
+    const total=rows.reduce((a,r)=>a+r.val,0);
+    const body=rows.length?rows.map(r=>`
+      <div class="stg-row">
+        <div class="stg-lbl"><span class="pill ${SCLASS[r.s]}">${r.s}</span><small>${r.n} deal${r.n!==1?'s':''}</small></div>
+        <div class="stg-barwrap"><div class="stg-bar" style="width:${Math.max(3,r.val/max*100)}%;background:var(--${SCLASS[r.s]})"></div></div>
+        <div class="stg-val">${moneyShort(r.val)}</div>
+      </div>`).join(''):'<div class="empty">No amounts recorded yet.</div>';
+    return `<div class="panel"><h3>Amount by stage <span class="h-sub">how much value is sitting at each status · total ${moneyShort(total)}</span></h3><div class="stages">${body}</div></div>`;
   }
 
   function wTimeline(active){
@@ -164,7 +181,7 @@ const App = (() => {
   }
 
   function wFunnel(P){
-    const stages=['Quoted','Signed off','Invoiced','Paid'], col={'Quoted':'var(--wait)','Signed off':'var(--new)','Invoiced':'var(--prog)','Paid':'var(--done)'};
+    const stages=['Not quoted yet','Quoted','Signed off','Invoiced','Paid'], col={'Not quoted yet':'#94a3b8','Quoted':'var(--wait)','Signed off':'var(--new)','Invoiced':'var(--prog)','Paid':'var(--done)'};
     const data=stages.map(s=>({s,val:P.filter(p=>p.comm===s).reduce((a,p)=>a+(+p.amount||0),0),n:P.filter(p=>p.comm===s).length}));
     const max=Math.max(1,...data.map(d=>d.val));
     return `<div class="panel"><h3>Commercial pipeline</h3><div class="funnel">${data.map(d=>`
@@ -201,35 +218,85 @@ const App = (() => {
   }
 
   /* ---------- REQUIREMENTS ---------- */
-  function filtered(){return state.projects.filter(p=>!search||(p.client+' '+p.title+' '+(p.desc||'')).toLowerCase().includes(search));}
+  function filtered(){return state.projects.filter(p=>!search||(p.client+' '+p.title+' '+(p.desc||'')+' '+((p.reqs||[]).join(' '))).toLowerCase().includes(search));}
   function viewRequirements(){
-    let rows=filtered().sort((a,b)=>(a.seen-b.seen)||(a.due||'').localeCompare(b.due||''));
-    const body=!rows.length?'<tr><td colspan="9" class="empty">No matching requirements.</td></tr>':rows.map(p=>{const d=dueInfo(p),doc=p.docs[0];
+    const ofilt=p=>!ownerFilter||(ownerFilter==='__un'?!p.owner:p.owner===ownerFilter);
+    const base=filtered().filter(ofilt);
+    const pipe=base.filter(p=>!isDealClosed(p));
+    const closed=base.filter(isDealClosed);
+    const set=(board==='closed'?closed:pipe).slice();
+    const rows=board==='closed'
+      ? set.sort((a,b)=>((isLate(b)?1:0)-(isLate(a)?1:0))||((a.due||'9999-99-99').localeCompare(b.due||'9999-99-99')))
+      : set.sort((a,b)=>(a.seen-b.seen)||((a.due||'').localeCompare(b.due||'')));
+    const sum=arr=>arr.reduce((s,p)=>s+(+p.amount||0),0);
+    const weekN=arr=>arr.filter(p=>{if(p.status===DONE||!p.due)return false;const n=daysTo(p.due);return n>=0&&n<=7;}).length;
+    const kpis=board==='closed'
+      ? `<div class="bk"><b>${moneyShort(sum(closed))}</b><span>Committed value</span></div><div class="bk"><b style="color:var(--risk)">${closed.filter(isLate).length}</b><span>Overdue</span></div><div class="bk"><b>${weekN(closed)}</b><span>Due this week</span></div>`
+      : `<div class="bk"><b>${pipe.filter(p=>p.comm==='Not quoted yet').length}</b><span>Not quoted yet</span></div><div class="bk"><b>${pipe.filter(p=>p.comm==='Quoted').length}</b><span>Quoted</span></div><div class="bk"><b>${moneyShort(sum(pipe))}</b><span>Pipeline value</span></div>`;
+    const owners=(state.users||[]).map(u=>u.name);
+    const ownerSel=`<select class="ownersel" onchange="App.setOwnerFilter(this.value)">
+      <option value="" ${!ownerFilter?'selected':''}>All owners</option>
+      ${owners.map(n=>`<option value="${esc(n)}" ${ownerFilter===n?'selected':''}>${esc(n)}</option>`).join('')}
+      <option value="__un" ${ownerFilter==='__un'?'selected':''}>Unassigned</option>
+    </select>`;
+    const seg=`<div class="boardbar">
+      <div class="boardleft">
+        <div class="boardseg">
+          <button class="${board==='closed'?'on':''}" onclick="App.setBoard('closed')">✅ Closed deals <span>${closed.length}</span></button>
+          <button class="${board!=='closed'?'on':''}" onclick="App.setBoard('pipeline')">🗂 Pipeline <span>${pipe.length}</span></button>
+        </div>
+        <label class="ownerfilt">Owner ${ownerSel}</label>
+      </div>
+      <div class="boardkpis">${kpis}</div></div>
+      <div class="boardnote ${board==='closed'?'bn-closed':'bn-pipe'}">${board==='closed'
+        ? '✓ Deal closed — signed off, invoiced or paid. Delivery dates are committed, so overdue items need action first.'
+        : '○ Deal not closed yet — not quoted or only quoted. Timelines here are still tentative.'}</div>`;
+    const body=!rows.length?`<tr><td colspan="9" class="empty">No deliverables in this board${search?' match your search':''}.</td></tr>`:rows.map(p=>{const d=dueInfo(p),doc=p.docs[0];const rq=p.reqs||[];
       return `<tr onclick="App.openDrawer(${p.id})">
         <td class="c-req"><span class="prio-dot pd-${p.prio}"></span>${!p.seen?'<span class="badge-new">NEW</span>':''}${esc(p.title)}</td>
-        <td class="cell-cust">${esc(p.client)}</td>
-        <td class="cell-det">${esc(p.desc||'—')}</td>
-        <td>${doc?`<a class="linkbtn" href="${esc(doc.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${esc(doc.name)} ↗</a>`:'<span class="no-link">—</span>'}${p.docs.length>1?` <span class="no-link">+${p.docs.length-1}</span>`:''}</td>
-        <td>${esc(p.cat)}${p.cat==='API integration'?`<br><span class="no-link">${esc(p.integ)}</span>`:''}</td>
-        <td><span class="duechip ${d.cls}">${d.txt}</span><br><span class="no-link">${fmt(p.due)}${p.rev?' → '+fmt(p.rev):''}</span></td>
+        <td class="cell-cust">${esc(p.client)||'<span class="no-link">— not set —</span>'}</td>
+        <td class="cell-det">${rq.length?esc(rq[0])+(rq.length>1?` <span class="no-link">+${rq.length-1} more</span>`:''):'<span class="no-link">—</span>'}</td>
+        <td class="cell-link">${p.folder?`<a class="linkbtn" href="${esc(p.folder)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="Mother folder (OneDrive)">📁</a>`:''}${p.brd?`<button class="brd-dl" onclick="event.stopPropagation();App.downloadBrd(${p.id})" title="Download ${esc(p.brd.filename)}">⬇ BRD</button>`:''}${doc?`<a class="linkbtn" href="${esc(doc.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${esc(doc.name)} ↗</a>`:''}${(!p.brd&&!doc&&!p.folder)?'<span class="no-link">—</span>':''}${p.docs.length>1?`<span class="no-link">+${p.docs.length-1}</span>`:''}</td>
+        <td>${esc(catShort(p.cat))}${catHasApi(p.cat)?`<br><span class="no-link">${esc(p.integ)}</span>`:''}</td>
+        <td><span class="duechip ${d.cls}">${d.txt}</span><br><span class="no-link">${fmt(p.due)}${p.rev?' → '+fmt(p.rev):''}</span>${p.due?`<br><span class="datekind dk-${p.dueKind}">${esc(p.dueKind||'Tentative')}</span>`:''}</td>
         <td><span class="pill ${SCLASS[p.status]}">${p.status}</span></td>
         <td>${p.owner?`<span class="av-sm" style="background:${avColor(p.owner)}" title="${esc(p.owner)}">${initials(p.owner)}</span>`:'<span class="no-link">—</span>'}</td>
         <td>${money(p.amount)}<br><span class="no-link">${esc(p.comm)}</span></td></tr>`;}).join('');
-    return `<div class="tablecard"><div class="tscroll"><table><thead><tr>
-      <th>Requirement</th><th>Customer</th><th>Details</th><th>Link</th><th>Type</th><th>Delivery</th><th>Status</th><th>Owner</th><th>Commercial</th>
+    return `${seg}<div class="tablecard"><div class="tscroll"><table><thead><tr>
+      <th>Deliverable</th><th>Customer</th><th>Requirements</th><th>Docs / BRD</th><th>Type</th><th>Delivery</th><th>Status</th><th>Owner</th><th>Commercial</th>
       </tr></thead><tbody>${body}</tbody></table></div></div>`;
   }
+  function setBoard(b){ board=b; render(); }
+  function setOwnerFilter(v){ ownerFilter=v; render(); }
 
   /* ---------- CLIENTS ---------- */
   function viewClients(){
-    const names=[...new Set(filtered().map(p=>p.client))].sort();
-    if(!names.length)return '<div class="tablecard"><div class="empty">No clients match.</div></div>';
-    return `<div class="cards-grid">`+names.map(c=>{const ps=state.projects.filter(p=>p.client===c);
-      const open=ps.filter(p=>p.status!=='Delivered').length,over=ps.filter(isLate).length,val=ps.reduce((s,p)=>s+(+p.amount||0),0);
-      return `<div class="clientcard"><div class="ch"><div class="av" style="background:${avColor(c)}">${initials(c)}</div>
-        <div><b>${esc(c)}</b><span>${ps.length} project${ps.length>1?'s':''}</span></div></div>
-        <div class="cstat"><div><b>${open}</b>open</div><div><b style="color:var(--risk)">${over}</b>overdue</div><div><b>${moneyShort(val)}</b>value</div></div></div>`;
-    }).join('')+`</div>`;
+    const vsum=a=>a.reduce((s,p)=>s+(+p.amount||0),0);
+    const names=[...new Set(filtered().map(p=>p.client).filter(Boolean))];
+    const rows=names.map(c=>{
+      const ps=state.projects.filter(p=>p.client===c);
+      const pipe=ps.filter(p=>!isDealClosed(p));
+      const ongoing=ps.filter(p=>isDealClosed(p)&&p.status!==DONE);
+      const delivered=ps.filter(p=>p.status===DONE);
+      return {c,ps,val:vsum(ps),pipe,ongoing,delivered,over:ps.filter(isLate).length};
+    }).sort((a,b)=>b.val-a.val);
+    if(!rows.length)return '<div class="tablecard"><div class="empty">No clients yet. Add a deliverable with a customer name to see it here.</div></div>';
+    const tot={clients:rows.length,val:rows.reduce((s,r)=>s+r.val,0),proj:rows.reduce((s,r)=>s+r.ps.length,0),
+      ongoing:rows.reduce((s,r)=>s+r.ongoing.length,0),pipe:rows.reduce((s,r)=>s+r.pipe.length,0)};
+    const cell=(arr)=>arr.length?`<span class="cl-count">${arr.length}</span> <span class="no-link">${moneyShort(vsum(arr))}</span>`:'<span class="no-link">—</span>';
+    const body=rows.map(r=>`<tr onclick="App.go('requirements');App.onSearch('${(r.c||'').replace(/'/g,"\\'")}')" title="View ${esc(r.c)} in Deliverables">
+      <td><div class="cl-cell"><span class="av-sm" style="background:${avColor(r.c)}">${initials(r.c)}</span>
+        <div><div class="cl-name">${esc(r.c)}</div><div class="cl-sub">${r.over?`<span style="color:var(--risk)">${r.over} overdue</span>`:(r.delivered.length?`${r.delivered.length} live`:'—')}</div></div></div></td>
+      <td class="cl-money">${money(r.val)}</td>
+      <td><span class="cl-count">${r.ps.length}</span></td>
+      <td>${cell(r.ongoing)}</td>
+      <td>${cell(r.pipe)}</td></tr>`).join('');
+    const foot=`<tr class="cl-total"><td>Total · ${tot.clients} client${tot.clients>1?'s':''}</td>
+      <td class="cl-money">${money(tot.val)}</td><td><span class="cl-count">${tot.proj}</span></td>
+      <td><span class="cl-count">${tot.ongoing}</span></td><td><span class="cl-count">${tot.pipe}</span></td></tr>`;
+    return `<div class="tablecard"><div class="tscroll"><table class="cltable"><thead><tr>
+      <th>Client</th><th>Total deal value</th><th>Projects</th><th>Ongoing <span class="no-link">(won · in delivery)</span></th><th>Pipeline <span class="no-link">(not closed)</span></th>
+      </tr></thead><tbody>${body}${foot}</tbody></table></div></div>`;
   }
 
   /* ---------- USERS ---------- */
@@ -237,7 +304,7 @@ const App = (() => {
     const rows=state.users.map(u=>`<tr onclick="App.openUser('${u.id}')">
       <td><div style="display:flex;align-items:center;gap:10px"><span class="av-sm" style="background:${avColor(u.name)}">${initials(u.name)}</span>
         <div><div style="font-weight:650">${esc(u.name)}</div><div class="no-link">${esc(u.email)}</div></div></div></td>
-      <td><span class="rolepill role-${esc(u.role)}">${esc(u.role)}</span></td>
+      <td><span class="rolepill role-${esc(u.role).replace(/ /g,'-')}">${esc(u.role)}</span></td>
       <td><div class="permchips">${PERMS.filter(p=>u.perms[p[0]]).map(p=>`<span class="pc">${p[1]}</span>`).join('')||'<span class="no-link">none</span>'}</div></td>
       <td>${u.active?'<span class="pill done">Active</span>':'<span class="pill wait">Disabled</span>'}</td></tr>`).join('');
     return `<div style="display:flex;justify-content:flex-end;margin-bottom:14px"><button class="btn primary" onclick="App.openUser()">+ Add user</button></div>
@@ -268,28 +335,32 @@ const App = (() => {
     const brdRow=p.brd?`<div class="docrow brd-row"><div class="di brd-di">⬇</div>
       <div class="dn">${esc(p.brd.filename)}<small>Uploaded BRD — stored in the dashboard</small></div>
       <button class="btn sm" onclick="App.downloadBrd(${p.id})">Download</button></div>`:'';
-    const docs=(brdRow+links)||'<div class="no-link">No documents linked yet.</div>';
+    const fileRows=(p.files||[]).map(f=>`<div class="docrow"><div class="di brd-di">📎</div>
+      <div class="dn">${esc(f.filename)}<small>Uploaded document</small></div>
+      <button class="btn sm" onclick="App.downloadFile(${f.id})">Download</button></div>`).join('');
+    const docs=(brdRow+fileRows+links)||'<div class="no-link">No documents linked yet.</div>';
     const notes=p.notes.length?p.notes.slice().sort((a,b)=>a.ts-b.ts).map(n=>`<div class="note">
       <div class="nh"><span class="av-sm" style="background:${avColor(n.author)};width:22px;height:22px;font-size:10px">${initials(n.author)}</span>
       <b>${esc(n.author)}</b><span>${fmtDT(n.ts)}</span></div><div class="nt">${esc(n.text)}</div></div>`).join(''):'<div class="no-link">No notes yet.</div>';
     const actions=`<div class="dactions">
       ${can('edit')&&p.status!==DONE?`<button class="btn primary sm" onclick="App.markDelivered(${p.id})">✓ Mark on production</button>`:''}
-      ${can('edit')?`<button class="btn sm" onclick="App.openReq(${p.id})">✎ Edit requirement</button>`:''}</div>`;
+      ${can('edit')?`<button class="btn sm" onclick="App.openReq(${p.id})">✎ Edit deliverable</button>`:''}</div>`;
     document.getElementById('drawer').innerHTML=`
-      <div class="dh"><div class="r1"><div><h2>${esc(p.client)}</h2><div class="sub">${esc(p.title)}</div></div><button class="x" onclick="App.closeDrawer()">×</button></div>
+      <div class="dh"><div class="r1"><div><h2>${esc(p.client||p.title)}</h2><div class="sub">${esc(p.client?p.title:'Client not set yet')}</div></div><button class="x" onclick="App.closeDrawer()">×</button></div>
         <div class="tags"><span class="pill ${SCLASS[p.status]}">${p.status}</span><span class="duechip ${d.cls}">${d.txt}</span>
-        <span class="pill wait">${esc(p.cat)}${p.cat==='API integration'?' · '+esc(p.integ):''}</span></div>
+        <span class="pill wait">${esc(catShort(p.cat))}${catHasApi(p.cat)?' · '+esc(p.integ):''}</span></div>
         ${can('edit')?actions:''}</div>
       <div class="dbody">
         <div class="meta">
-          <div><div class="k">Delivery date</div>${fmt(p.due)}${p.rev?' → <b style="color:var(--prog)">'+fmt(p.rev)+'</b>':''}</div>
+          <div><div class="k">Delivery date</div>${fmt(p.due)}${p.rev?' → <b style="color:var(--prog)">'+fmt(p.rev)+'</b>':''} <span class="datekind dk-${p.dueKind}">${esc(p.dueKind||'Tentative')}</span></div>
           <div><div class="k">Owner</div>${esc(p.owner||'Unassigned')}</div>
           <div><div class="k">Priority</div>${esc(p.prio)}</div>
           <div><div class="k">Commercial</div>${money(p.amount)} · ${esc(p.comm)}</div>
           ${p.reason?`<div style="grid-column:1/-1"><div class="k">Delay reason</div>${esc(p.reason)}</div>`:''}
-          ${p.desc?`<div style="grid-column:1/-1"><div class="k">Requirement</div>${esc(p.desc)}</div>`:''}
         </div>
+        ${(p.reqs&&p.reqs.length)?`<div class="sec">Requirements <span class="no-link">(${p.reqs.length})</span></div><ol class="reqlist">${p.reqs.map(t=>`<li>${esc(t)}</li>`).join('')}</ol>`:(p.desc?`<div class="sec">Requirements</div><div class="reqnote">${esc(p.desc)}</div>`:'')}
         ${can('edit')?`<div class="sec">Quick status <select class="btn sm" onchange="App.setStatus(${p.id},this.value)">${STATUSES.map(s=>`<option ${s===p.status?'selected':''}>${s}</option>`).join('')}</select></div>`:''}
+        ${p.folder?`<div class="sec">Mother folder</div><a class="folderlink" href="${esc(p.folder)}" target="_blank" rel="noopener">📁 Open folder in OneDrive ↗</a>`:''}
         <div class="sec">Documents</div><div class="doclist">${docs}</div>
         <div class="sec">Notes &amp; discussion</div><div class="notes">${notes}</div>
         ${canNote?`<div class="addnote"><textarea id="newnote" placeholder="Add a note as ${esc(state.me.name)}…"></textarea>
@@ -303,21 +374,25 @@ const App = (() => {
   function markDelivered(id){ mutate(()=>api.patch(`/api/projects/${id}`,{status:DONE}),'Marked on production'); }
   function addNote(id){ const t=document.getElementById('newnote').value.trim(); if(!t)return;
     mutate(()=>api.post(`/api/projects/${id}/notes`,{text:t}),'Note posted'); }
-  function del(id){ if(confirm('Delete this requirement?')) mutate(async()=>{await api.del(`/api/projects/${id}`);closeDrawer();},'Requirement deleted'); }
+  function del(id){ if(confirm('Delete this deliverable?')) mutate(async()=>{await api.del(`/api/projects/${id}`);closeDrawer();},'Deliverable deleted'); }
 
   /* ---------- MODAL: requirement ---------- */
   function openModal(html){document.getElementById('modal').innerHTML=html;document.getElementById('modalbg').classList.add('show');}
   function closeModal(){document.getElementById('modalbg').classList.remove('show');}
   function addDocRow(name,url){const id='d'+(docSeq++);document.getElementById('docedit').insertAdjacentHTML('beforeend',
     `<div class="doceditrow" id="${id}"><input class="nm" placeholder="Name (e.g. BRD)" value="${esc(name||'')}"><input placeholder="https://…" value="${esc(url||'')}"><button onclick="document.getElementById('${id}').remove()">✕</button></div>`);}
+  function addReqRow(text){const id='r'+(reqSeq++);const box=document.getElementById('reqedit');if(!box)return;box.insertAdjacentHTML('beforeend',
+    `<div class="reqrow" id="${id}"><span class="reqnum"></span><input placeholder="One requirement, e.g. Nightly sync of approved spends to ERPNext" value="${esc(text||'')}"><button type="button" title="Remove" onclick="document.getElementById('${id}').remove()">✕</button></div>`);
+    const inp=box.lastElementChild.querySelector('input');if(inp&&text==null)inp.focus();}
   function openReq(id){
     if(id==null&&!can('add'))return; if(id!=null&&!can('edit'))return;
     closeDrawer(); pendingBrd=null; const p=id!=null?state.projects.find(x=>x.id===id):null;
     const ownerOpts='<option value="">— unassigned —</option>'+state.users.map(u=>`<option ${p&&p.owner===u.name?'selected':''}>${esc(u.name)}</option>`).join('');
+    const clientOpts=[...new Set(state.projects.map(x=>x.client).filter(Boolean))].sort().map(c=>`<option value="${esc(c)}"></option>`).join('');
     const sel=(arr,v)=>arr.map(o=>`<option ${o===v?'selected':''}>${o}</option>`).join('');
     const brdHint=p&&p.brd?('Current file: '+esc(p.brd.filename)+' — upload a new one to replace it.')
       :'Upload the BRD and I\u2019ll auto-capture the customer, requirement, type, delivery date and amount below.';
-    openModal(`<div class="mhead"><h2>${p?'Edit Requirement':'New Requirement'}</h2><button class="x" onclick="App.closeModal()">×</button></div>
+    openModal(`<div class="mhead"><h2>${p?'Edit Deliverable':'New Deliverable'}</h2><button class="x" onclick="App.closeModal()">×</button></div>
       <div class="mbody">
         <div class="field full brd-box">
           <label>⚡ Auto-fill from BRD <span class="no-link">(PDF or Word .docx — optional)</span></label>
@@ -326,36 +401,52 @@ const App = (() => {
             <div id="brdStatus" class="brd-status">${brdHint}</div>
           </div>
         </div>
-        <div class="field"><label>Customer *</label><input id="f_client" value="${esc(p?.client||'')}" placeholder="Client name"></div>
+        <div class="field"><label>Customer</label><input id="f_client" list="clientList" autocomplete="off" value="${esc(p?.client||'')}" placeholder="Start typing — existing clients suggest"><datalist id="clientList">${clientOpts}</datalist></div>
         <div class="field"><label>Owner (tech)</label><select id="f_owner">${ownerOpts}</select></div>
-        <div class="field full"><label>Requirement name *</label><input id="f_title" value="${esc(p?.title||'')}" placeholder="Short title"></div>
-        <div class="field full"><label>What is the requirement</label><textarea id="f_desc" placeholder="Describe the change / integration…">${esc(p?.desc||'')}</textarea></div>
-        <div class="field"><label>Type *</label><select id="f_cat" onchange="App.toggleInteg()">${sel(['Customization','API integration'],p?.cat||'Customization')}</select></div>
+        <div class="field full"><label>Deliverable name * <span class="no-link">(only this is required — save and finish later)</span></label><input id="f_title" value="${esc(p?.title||'')}" placeholder="e.g. ERPNext integration for Acme"></div>
+        <div class="field full"><label>Requirements <span class="no-link">(one line each — add as many as you need)</span></label>
+          <div class="reqedit" id="reqedit"></div>
+          <button class="linklike" type="button" onclick="App.addReqRow()">+ Add requirement</button></div>
+        <div class="field"><label>Type *</label><select id="f_cat" onchange="App.toggleInteg()">${sel(CATS,p?.cat||'Customization')}</select></div>
         <div class="field" id="integwrap"><label>Integration with</label><select id="f_integ">${sel(['ERPNext','Zoho Books','Tally','SAP','Other'],p?.integ||'ERPNext')}</select></div>
         <div class="field"><label>Priority</label><select id="f_prio">${sel(['High','Medium','Low'],p?.prio||'Medium')}</select></div>
-        <div class="field"><label>Delivery date *</label><input id="f_due" type="date" value="${p?.due||''}"></div>
+        <div class="field"><label>Delivery date</label><input id="f_due" type="date" value="${p?.due||''}"></div>
+        <div class="field"><label>Date status</label><select id="f_duekind">${sel(['Tentative','Finalized'],p?.dueKind||'Tentative')}</select></div>
         <div class="field"><label>Status</label><select id="f_status">${sel(STATUSES,p?.status||'Initial discussion')}</select></div>
         <div class="field"><label>Revised date</label><input id="f_rev" type="date" value="${p?.rev||''}"></div>
         <div class="field"><label>Commercial (₹)</label><input id="f_amount" type="number" value="${p?.amount||''}" placeholder="150000"></div>
-        <div class="field"><label>Commercial status</label><select id="f_comm">${sel(['Quoted','Signed off','Invoiced','Paid'],p?.comm||'Quoted')}</select></div>
+        <div class="field"><label>Commercial status</label><select id="f_comm">${sel(['Not quoted yet','Quoted','Signed off','Invoiced','Paid'],p?.comm||'Not quoted yet')}</select></div>
         <div class="field full"><label>Delay reason (if revised)</label><input id="f_reason" value="${esc(p?.reason||'')}" placeholder="optional"></div>
-        <div class="field full"><label>Documents &amp; links</label><div class="docedit" id="docedit"></div>
-          <button class="linklike" onclick="App.addDocRow()">+ Add document link</button></div>
+        <div class="field full"><label>📁 Mother folder <span class="no-link">(OneDrive link — where all documents live, optional)</span></label><input id="f_folder" value="${esc(p?.folder||'')}" placeholder="https://onedrive.…/this-client-folder"></div>
+        <div class="field full"><label>Documents</label>
+          <div class="uploadedit" id="uploadedit"></div>
+          <input type="file" id="docfile" style="display:none" onchange="App.uploadDoc()">
+          <div class="docbtns"><button class="linklike" onclick="document.getElementById('docfile').click()">⬆ Upload from PC</button>
+            <button class="linklike" onclick="App.addDocRow()">+ Add link instead</button></div>
+          <div class="docedit" id="docedit"></div></div>
+        <div class="field full"><label>Add a note <span class="no-link">(optional — posts to the discussion thread)</span></label><textarea id="f_note" placeholder="e.g. Discussed scope with client on call…"></textarea></div>
       </div>
       <div class="mfoot"><button class="btn" onclick="App.closeModal()">Cancel</button><button class="btn primary" onclick="App.saveReq('${p?p.id:''}')">Save</button></div>`);
-    if(!p)document.getElementById('f_due').value=new Date(Date.now()+12096e5).toISOString().slice(0,10);
-    (p&&p.docs.length?p.docs:[{name:'BRD'}]).forEach(d=>addDocRow(d.name,d.url));
+    if(p&&p.reqs&&p.reqs.length)p.reqs.forEach(t=>addReqRow(t)); else addReqRow('');
+    if(p&&p.docs.length)p.docs.forEach(d=>addDocRow(d.name,d.url));
+    if(p&&p.files)p.files.forEach(f=>addUploadRow(f.id,f.filename));
     toggleInteg();
   }
-  function toggleInteg(){const w=document.getElementById('integwrap');if(w)w.style.display=document.getElementById('f_cat').value==='API integration'?'flex':'none';}
+  function toggleInteg(){const w=document.getElementById('integwrap');if(w)w.style.display=catHasApi(document.getElementById('f_cat').value)?'flex':'none';}
   function saveReq(id){
     const g=i=>document.getElementById(i).value.trim();
-    if(!g('f_client')||!g('f_title')||!g('f_due')){toast('Customer, requirement name and delivery date are required.',true);return;}
+    if(!g('f_title')){toast('Deliverable name is required — the rest you can fill in later.',true);document.getElementById('f_title').focus();return;}
     const docs=[...document.querySelectorAll('#docedit .doceditrow')].map(r=>{const i=r.querySelectorAll('input');return{name:i[0].value.trim(),url:i[1].value.trim()};}).filter(d=>d.name||d.url);
-    const body={client:g('f_client'),owner:g('f_owner'),title:g('f_title'),desc:g('f_desc'),cat:g('f_cat'),
-      integ:g('f_integ'),prio:g('f_prio'),due:g('f_due'),status:g('f_status'),rev:g('f_rev'),amount:g('f_amount'),comm:g('f_comm'),reason:g('f_reason'),docs};
+    const reqs=[...document.querySelectorAll('#reqedit .reqrow input')].map(i=>i.value.trim()).filter(Boolean);
+    const uploadIds=[...document.querySelectorAll('#uploadedit .uprow')].map(r=>+r.dataset.fid).filter(Boolean);
+    const note=(document.getElementById('f_note')?document.getElementById('f_note').value.trim():'');
+    const body={client:g('f_client'),owner:g('f_owner'),title:g('f_title'),reqs,cat:g('f_cat'),folder:g('f_folder'),
+      integ:g('f_integ'),prio:g('f_prio'),due:g('f_due'),dueKind:g('f_duekind'),status:g('f_status'),rev:g('f_rev'),amount:g('f_amount'),comm:g('f_comm'),reason:g('f_reason'),docs,uploadIds};
     if(pendingBrd&&pendingBrd.fileId)body.brdFileId=pendingBrd.fileId;
-    mutate(async()=>{ if(id)await api.put(`/api/projects/${id}`,body); else await api.post('/api/projects',body); pendingBrd=null; closeModal(); if(route==='overview')route='requirements'; },'Saved');
+    mutate(async()=>{ let pid=id;
+      if(id)await api.put(`/api/projects/${id}`,body); else {const saved=await api.post('/api/projects',body); pid=saved.id;}
+      if(note&&pid)await api.post(`/api/projects/${pid}/notes`,{text:note});
+      pendingBrd=null; closeModal(); if(route==='overview')route='requirements'; },'Saved');
   }
   async function extractBrd(){
     const inp=document.getElementById('f_brd'); const file=inp&&inp.files&&inp.files[0]; if(!file)return;
@@ -367,13 +458,15 @@ const App = (() => {
       pendingBrd={fileId:data.fileId,filename:data.filename};
       const f=data.fields||{};
       const setv=(id,v)=>{const el=document.getElementById(id); if(el&&v!=null&&v!=='')el.value=v;};
-      setv('f_client',f.client); setv('f_title',f.title); setv('f_desc',f.desc);
+      setv('f_client',f.client); setv('f_title',f.title);
+      if(f.desc){const fr=document.querySelector('#reqedit .reqrow input'); if(fr&&!fr.value)fr.value=f.desc; else if(!fr)addReqRow(f.desc);}
+      if(Array.isArray(f.reqs))f.reqs.forEach(t=>{if(t)addReqRow(t);});
       if(f.cat){const c=document.getElementById('f_cat'); if(c){c.value=f.cat; toggleInteg();}}
-      if(f.cat==='API integration')setv('f_integ',f.integ);
+      if(catHasApi(f.cat))setv('f_integ',f.integ);
       setv('f_prio',f.prio); setv('f_due',f.due); setv('f_amount',f.amount);
       if(f.comm){const cm=document.getElementById('f_comm'); if(cm)cm.value=f.comm;}
       const keys=['client','title','desc','due','amount']; let filled=keys.filter(k=>f[k]!==''&&f[k]!=null).length;
-      if(f.cat==='API integration'&&f.integ)filled++;
+      if(catHasApi(f.cat)&&f.integ)filled++;
       if(data.note){ st.className='brd-status warn'; st.textContent=data.note; }
       else{ st.className='brd-status ok'; st.textContent='✓ Captured from '+esc(data.filename)+' — '+filled+' field'+(filled!==1?'s':'')+' filled in. Please review everything below before saving.'; }
     }catch(e){ st.className='brd-status err'; st.textContent=e.message; pendingBrd=null; }
@@ -384,6 +477,32 @@ const App = (() => {
       if(!r.ok)throw new Error('Download failed');
       const blob=await r.blob(); const cd=r.headers.get('Content-Disposition')||''; const m=cd.match(/filename="(.+?)"/);
       const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download=m?m[1]:'brd';
+      document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+    }catch(e){ toast(e.message,true); }
+  }
+
+  function addUploadRow(fid,filename){
+    const row=document.createElement('div'); row.className='doceditrow uprow'; row.dataset.fid=fid;
+    row.innerHTML=`<span class="upname">📎 ${esc(filename)}</span><button type="button" title="Remove" onclick="App.removeUpload(this,${fid})">✕</button>`;
+    document.getElementById('uploadedit').appendChild(row);
+  }
+  async function uploadDoc(){
+    const inp=document.getElementById('docfile'); const file=inp&&inp.files&&inp.files[0]; if(!file)return;
+    const fd=new FormData(); fd.append('file',file);
+    try{
+      const r=await fetch('/api/upload',{method:'POST',headers:api.token?{Authorization:'Bearer '+api.token}:{},body:fd});
+      const data=await r.json().catch(()=>({})); if(!r.ok)throw new Error(data.error||'Upload failed');
+      addUploadRow(data.fileId,data.filename); toast('File uploaded');
+    }catch(e){ toast(e.message,true); }
+    inp.value='';
+  }
+  async function removeUpload(btn,id){ try{ await api.del('/api/files/'+id); }catch(e){} const row=btn.closest('.doceditrow'); if(row)row.remove(); }
+  async function downloadFile(id){
+    try{
+      const r=await fetch('/api/files/'+id,{headers:api.token?{Authorization:'Bearer '+api.token}:{}});
+      if(!r.ok)throw new Error('Download failed');
+      const blob=await r.blob(); const cd=r.headers.get('Content-Disposition')||''; const m=cd.match(/filename="(.+?)"/);
+      const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download=m?m[1]:'file';
       document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
     }catch(e){ toast(e.message,true); }
   }
@@ -425,5 +544,5 @@ const App = (() => {
   boot();
 
   return {login,logout,go,onSearch,openDrawer,closeDrawer,setStatus,markDelivered,addNote,del,
-    openReq,closeModal,addDocRow,toggleInteg,saveReq,extractBrd,downloadBrd,openUser,rolePreset,saveUser,delUser};
+    openReq,closeModal,addDocRow,addReqRow,toggleInteg,saveReq,extractBrd,downloadBrd,uploadDoc,removeUpload,downloadFile,setBoard,setOwnerFilter,openUser,rolePreset,saveUser,delUser};
 })();

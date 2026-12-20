@@ -25,13 +25,15 @@ process.on('unhandledRejection', e => console.error('unhandledRejection:', e && 
 const sanitize = u => ({ id:u.id, name:u.name, email:u.email, role:u.role, perms:u.perms, active:u.active });
 
 /* ---------- helpers ---------- */
-function mapProject(x, docs, notes, brds) {
+function mapProject(x, docs, notes, brds, files) {
   const brd = (brds || []).filter(b => b.project_id === x.id).sort((a,b)=>b.id-a.id)[0];
   return {
     id:x.id, client:x.client, owner:x.owner, cat:x.cat, integ:x.integ, title:x.title, desc:x.descr,
     prio:x.prio, amount:Number(x.amount)||0, comm:x.comm, due:x.due, status:x.status, rev:x.rev,
-    reason:x.reason, seen:x.seen, created:x.created,
+    reason:x.reason, seen:x.seen, created:x.created, dueKind:x.due_kind||'Tentative', folder:x.folder||'',
+    reqs: Array.isArray(x.reqs) ? x.reqs : [],
     brd: brd ? { id:brd.id, filename:brd.filename } : null,
+    files: (files || []).filter(f => f.project_id === x.id).map(f => ({ id:f.id, filename:f.filename })),
     docs: docs.filter(d => d.project_id === x.id).map(d => ({ name:d.name, url:d.url })),
     notes: notes.filter(n => n.project_id === x.id).map(n => ({ author:n.author, text:n.body, ts:Number(n.ts) }))
                 .sort((a,b)=>a.ts-b.ts),
@@ -42,7 +44,8 @@ async function getProjects() {
   const docs = (await pool.query('SELECT * FROM documents')).rows;
   const notes = (await pool.query('SELECT * FROM notes')).rows;
   const brds = (await pool.query('SELECT id,project_id,filename FROM brd_files WHERE project_id IS NOT NULL')).rows;
-  return p.map(x => mapProject(x, docs, notes, brds));
+  const files = (await pool.query('SELECT id,project_id,filename FROM doc_files WHERE project_id IS NOT NULL')).rows;
+  return p.map(x => mapProject(x, docs, notes, brds, files));
 }
 async function getProject(id) {
   const p = (await pool.query('SELECT * FROM projects WHERE id=$1', [id])).rows[0];
@@ -50,7 +53,8 @@ async function getProject(id) {
   const docs = (await pool.query('SELECT * FROM documents WHERE project_id=$1', [id])).rows;
   const notes = (await pool.query('SELECT * FROM notes WHERE project_id=$1', [id])).rows;
   const brds = (await pool.query('SELECT id,project_id,filename FROM brd_files WHERE project_id=$1', [id])).rows;
-  return mapProject(p, docs, notes, brds);
+  const files = (await pool.query('SELECT id,project_id,filename FROM doc_files WHERE project_id=$1', [id])).rows;
+  return mapProject(p, docs, notes, brds, files);
 }
 // Attach a staged BRD file (project_id NULL) to a project; keep only the latest per project.
 async function attachBrd(pid, brdFileId) {
@@ -63,23 +67,31 @@ async function attachBrd(pid, brdFileId) {
 }
 async function upsertProject(id, b) {
   const cat = b.cat || 'Customization';
-  const v = [b.client, b.owner||'', cat, cat==='API integration'?(b.integ||''):'', b.title, b.desc||'',
-            b.prio||'Medium', Number(b.amount)||0, b.comm||'Quoted', b.due||'', b.status||'Initial discussion', b.rev||'', b.reason||''];
+  const hasApi = cat !== 'Customization'; // 'API integration' or 'Customization + API integration'
+  const reqs = JSON.stringify(Array.isArray(b.reqs) ? b.reqs.map(t => String(t).trim()).filter(Boolean) : []);
+  const dueKind = b.dueKind === 'Finalized' ? 'Finalized' : 'Tentative';
+  const folder = (b.folder || '').trim();
+  const v = [b.client||'', b.owner||'', cat, hasApi?(b.integ||''):'', b.title, b.desc||'',
+            b.prio||'Medium', Number(b.amount)||0, b.comm||'Not quoted yet', b.due||'', b.status||'Initial discussion', b.rev||'', b.reason||''];
   let pid;
   if (id) {
     await pool.query(`UPDATE projects SET client=$1,owner=$2,cat=$3,integ=$4,title=$5,descr=$6,prio=$7,
-      amount=$8,comm=$9,due=$10,status=$11,rev=$12,reason=$13 WHERE id=$14`, [...v, id]);
+      amount=$8,comm=$9,due=$10,status=$11,rev=$12,reason=$13,reqs=$14,due_kind=$15,folder=$16 WHERE id=$17`, [...v, reqs, dueKind, folder, id]);
     pid = id;
   } else {
-    const r = await pool.query(`INSERT INTO projects(client,owner,cat,integ,title,descr,prio,amount,comm,due,status,rev,reason,seen,created)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,false,$14) RETURNING id`,
-      [...v, new Date().toISOString().slice(0,10)]);
+    const r = await pool.query(`INSERT INTO projects(client,owner,cat,integ,title,descr,prio,amount,comm,due,status,rev,reason,reqs,due_kind,folder,seen,created)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,false,$17) RETURNING id`,
+      [...v, reqs, dueKind, folder, new Date().toISOString().slice(0,10)]);
     pid = r.rows[0].id;
   }
   await pool.query('DELETE FROM documents WHERE project_id=$1', [pid]);
   for (const doc of (b.docs||[])) if (doc.name || doc.url)
     await pool.query('INSERT INTO documents(project_id,name,url) VALUES($1,$2,$3)', [pid, doc.name||'', doc.url||'']);
   if (b.brdFileId) await attachBrd(pid, b.brdFileId);
+  // attach any staged uploaded documents (project_id was NULL)
+  const uploadIds = Array.isArray(b.uploadIds) ? b.uploadIds.map(n => parseInt(n,10)).filter(Boolean) : [];
+  for (const fid of uploadIds)
+    await pool.query('UPDATE doc_files SET project_id=$1 WHERE id=$2 AND project_id IS NULL', [pid, fid]);
   return getProject(pid);
 }
 
@@ -98,8 +110,8 @@ app.get('/api/me', auth, (req, res) => res.json(sanitize(req.user)));
 app.get('/api/projects', auth, async (req, res) => res.json(await getProjects()));
 
 app.post('/api/projects', auth, perm('add'), async (req, res) => {
-  if (!req.body.client || !req.body.title || !req.body.due)
-    return res.status(400).json({ error: 'Customer, requirement name and delivery date are required' });
+  if (!req.body.title || !String(req.body.title).trim())
+    return res.status(400).json({ error: 'Deliverable name is required' });
   res.json(await upsertProject(null, req.body));
 });
 app.put('/api/projects/:id', auth, perm('edit'), async (req, res) => res.json(await upsertProject(+req.params.id, req.body)));
@@ -149,6 +161,36 @@ app.post('/api/extract', auth, (req, res) => {
       res.json({ fileId, filename: originalname, fields: result.fields || {}, note: result.note || '', ai: hasKey() });
     } catch (e) { console.error(e); res.status(500).json({ error: 'Could not process the file' }); }
   });
+});
+
+// Upload a project document from the user's PC (stored, no AI). Returns a staged file id.
+app.post('/api/upload', auth, (req, res) => {
+  if (!req.user.perms.add && !req.user.perms.edit)
+    return res.status(403).json({ error: 'You have view-only access' });
+  upload.single('file')(req, res, async (uErr) => {
+    if (uErr) return res.status(400).json({ error: uErr.code === 'LIMIT_FILE_SIZE' ? 'File is larger than 15 MB' : 'Upload failed' });
+    if (!req.file) return res.status(400).json({ error: 'No file received' });
+    const { originalname, mimetype, buffer } = req.file;
+    const ins = await pool.query(
+      'INSERT INTO doc_files(project_id,filename,mime,data,uploaded_by,uploaded) VALUES(NULL,$1,$2,$3,$4,$5) RETURNING id',
+      [originalname, mimetype, buffer, req.user.name, new Date().toISOString().slice(0,10)]);
+    res.json({ fileId: ins.rows[0].id, filename: originalname });
+  });
+});
+
+app.get('/api/files/:id', auth, async (req, res) => {
+  const r = await pool.query('SELECT filename,mime,data FROM doc_files WHERE id=$1', [+req.params.id]);
+  if (!r.rows.length) return res.status(404).json({ error: 'File not found' });
+  const f = r.rows[0];
+  res.setHeader('Content-Type', f.mime || 'application/octet-stream');
+  res.setHeader('Content-Disposition', `attachment; filename="${(f.filename||'file').replace(/[^\w.\- ]/g,'_')}"`);
+  res.send(f.data);
+});
+
+app.delete('/api/files/:id', auth, async (req, res) => {
+  if (!req.user.perms.add && !req.user.perms.edit) return res.status(403).json({ error: 'You have view-only access' });
+  await pool.query('DELETE FROM doc_files WHERE id=$1', [+req.params.id]);
+  res.json({ ok: 1 });
 });
 
 app.get('/api/projects/:id/brd', auth, async (req, res) => {

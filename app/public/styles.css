@@ -294,6 +294,9 @@ tbody tr{cursor:pointer} tbody tr:hover{background:linear-gradient(90deg,var(--i
 .reqrow .reqnum{flex:0 0 22px;height:22px;border-radius:7px;background:var(--brand-s,#eef1ff);color:var(--brand);font-size:11.5px;font-weight:700;display:flex;align-items:center;justify-content:center}
 .reqrow .reqnum::before{content:counter(rq)}
 .reqrow input{flex:1;padding:9px 11px;border:1px solid var(--line);border-radius:9px;font-size:13px}
+.reqrow input.rq-amt{flex:0 0 72px;width:72px;text-align:right;font-size:12px;padding:9px 7px}
+.reqhead{display:flex;gap:8px;align-items:center;font-size:11px;color:var(--muted);margin:0 0 2px}
+.reqhead .rh-txt{flex:1;padding-left:30px}.reqhead .rh-amt{flex:0 0 72px;width:72px;text-align:right}.reqhead .rh-x{width:35px}
 .reqrow button{border:1px solid var(--line);background:#fff;border-radius:9px;padding:0 11px;cursor:pointer;color:var(--muted)}
 /* Requirements list (drawer) */
 .reqlist{margin:6px 0 2px;padding-left:20px;display:flex;flex-direction:column;gap:5px}

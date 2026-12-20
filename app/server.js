@@ -78,12 +78,20 @@ async function canTouch(req, pid) {
 async function upsertProject(id, b, creatorName) {
   const cat = b.cat || 'Customization';
   const hasApi = cat !== 'Customization'; // 'API integration' or 'Customization + API integration'
-  const reqs = JSON.stringify(Array.isArray(b.reqs) ? b.reqs.map(t => String(t).trim()).filter(Boolean) : []);
+  const reqArr = Array.isArray(b.reqs) ? b.reqs.map(r => (r && typeof r === 'object')
+      ? { text: String(r.text||'').trim(), once: Number(r.once)||0, monthly: Number(r.monthly)||0, yearly: Number(r.yearly)||0 }
+      : { text: String(r||'').trim(), once: 0, monthly: 0, yearly: 0 }
+    ).filter(r => r.text) : [];
+  const reqs = JSON.stringify(reqArr);
   const dueKind = b.dueKind === 'Finalized' ? 'Finalized' : 'Tentative';
   const folder = (b.folder || '').trim();
-  const amtM = Number(b.amountMonthly)||0, amtY = Number(b.amountYearly)||0;
+  // If any requirement carries a commercial, the deliverable total = sum of the requirements; otherwise use the sent totals.
+  const reqMoney = reqArr.some(r => r.once || r.monthly || r.yearly);
+  const amtOnce = reqMoney ? reqArr.reduce((s,r)=>s+r.once,0) : (Number(b.amount)||0);
+  const amtM = reqMoney ? reqArr.reduce((s,r)=>s+r.monthly,0) : (Number(b.amountMonthly)||0);
+  const amtY = reqMoney ? reqArr.reduce((s,r)=>s+r.yearly,0) : (Number(b.amountYearly)||0);
   const v = [b.client||'', b.owner||'', cat, hasApi?(b.integ||''):'', b.title, b.desc||'',
-            b.prio||'Medium', Number(b.amount)||0, b.comm||'Not quoted yet', b.due||'', b.status||'Initial discussion', b.rev||'', b.reason||''];
+            b.prio||'Medium', amtOnce, b.comm||'Not quoted yet', b.due||'', b.status||'Initial discussion', b.rev||'', b.reason||''];
   let pid;
   if (id) {
     await pool.query(`UPDATE projects SET client=$1,owner=$2,cat=$3,integ=$4,title=$5,descr=$6,prio=$7,

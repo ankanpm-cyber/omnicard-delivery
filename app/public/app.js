@@ -28,6 +28,9 @@ const App = (() => {
   const commBadge=c=>{const t=commType(c);const sub=CLOSED_COMM.includes(c)?` <span class="no-link">· ${esc(c)}</span>`:'';return `<span style="color:${commColor(c)};font-weight:600">${t}</span>${sub}`;};
   // Commercial amount is split into one-time + monthly + yearly. comTotal sums them for roll-ups; comDisplay shows the breakdown.
   const comTotal=p=>(+p.amount||0)+(+(p.amountMonthly)||0)+(+(p.amountYearly)||0);
+  // A requirement may be a plain string (legacy) or an object with its own commercial. Normalise to an object.
+  const reqNorm=r=>(r&&typeof r==='object')?{text:String(r.text||'').trim(),once:+r.once||0,monthly:+r.monthly||0,yearly:+r.yearly||0}:{text:String(r||'').trim(),once:0,monthly:0,yearly:0};
+  const reqHasMoney=reqs=>(reqs||[]).some(r=>{const o=reqNorm(r);return o.once||o.monthly||o.yearly;});
 
   /* ---------- api ---------- */
   const api={
@@ -241,7 +244,7 @@ const App = (() => {
   }
 
   /* ---------- REQUIREMENTS ---------- */
-  function filtered(){return state.projects.filter(p=>!search||(p.client+' '+p.title+' '+(p.desc||'')+' '+((p.reqs||[]).join(' '))).toLowerCase().includes(search));}
+  function filtered(){return state.projects.filter(p=>!search||(p.client+' '+p.title+' '+(p.desc||'')+' '+((p.reqs||[]).map(r=>reqNorm(r).text).join(' '))).toLowerCase().includes(search));}
   function viewRequirements(){
     const ofilt=p=>!ownerFilter||(ownerFilter==='__un'?!p.owner:p.owner===ownerFilter);
     const base=filtered().filter(ofilt);
@@ -396,7 +399,7 @@ const App = (() => {
           <div><div class="k">Commercial · ${commBadge(p.comm)}</div>${comDisplay(p)}</div>
           ${p.reason?`<div style="grid-column:1/-1"><div class="k">Delay reason</div>${esc(p.reason)}</div>`:''}
         </div>
-        ${(p.reqs&&p.reqs.length)?`<div class="sec">Requirements <span class="no-link">(${p.reqs.length})</span></div><ol class="reqlist">${p.reqs.map(t=>`<li>${esc(t)}</li>`).join('')}</ol>`:(p.desc?`<div class="sec">Requirements</div><div class="reqnote">${esc(p.desc)}</div>`:'')}
+        ${(p.reqs&&p.reqs.length)?`<div class="sec">Requirements <span class="no-link">(${p.reqs.length})</span></div><ol class="reqlist">${p.reqs.map(r=>{const o=reqNorm(r);const amt=[o.once?money(o.once)+' one-time':'',o.monthly?money(o.monthly)+'/mo':'',o.yearly?money(o.yearly)+'/yr':''].filter(Boolean).join(' · ');return `<li>${esc(o.text)}${amt?` <span class="no-link">— ${amt}</span>`:''}</li>`;}).join('')}</ol>`:(p.desc?`<div class="sec">Requirements</div><div class="reqnote">${esc(p.desc)}</div>`:'')}
         ${can('edit')?`<div class="sec">Quick status <select class="btn sm" onchange="App.setStatus(${p.id},this.value)">${STATUSES.map(s=>`<option ${s===p.status?'selected':''}>${s}</option>`).join('')}</select></div>`:''}
         ${p.folder?`<div class="sec">Mother folder</div><a class="folderlink" href="${esc(p.folder)}" target="_blank" rel="noopener">📁 Open folder in OneDrive ↗</a>`:''}
         <div class="sec">Documents</div><div class="doclist">${docs}</div>
@@ -438,9 +441,9 @@ const App = (() => {
   function closeModal(){document.getElementById('modalbg').classList.remove('show');}
   function addDocRow(name,url){const id='d'+(docSeq++);document.getElementById('docedit').insertAdjacentHTML('beforeend',
     `<div class="doceditrow" id="${id}"><input class="nm" placeholder="Name (e.g. BRD)" value="${esc(name||'')}"><input placeholder="https://…" value="${esc(url||'')}"><button onclick="document.getElementById('${id}').remove()">✕</button></div>`);}
-  function addReqRow(text){const id='r'+(reqSeq++);const box=document.getElementById('reqedit');if(!box)return;box.insertAdjacentHTML('beforeend',
-    `<div class="reqrow" id="${id}"><span class="reqnum"></span><input placeholder="One requirement, e.g. Nightly sync of approved spends to ERPNext" value="${esc(text||'')}"><button type="button" title="Remove" onclick="document.getElementById('${id}').remove()">✕</button></div>`);
-    const inp=box.lastElementChild.querySelector('input');if(inp&&text==null)inp.focus();}
+  function addReqRow(r){const id='r'+(reqSeq++);const box=document.getElementById('reqedit');if(!box)return;const o=reqNorm(r);box.insertAdjacentHTML('beforeend',
+    `<div class="reqrow" id="${id}"><span class="reqnum"></span><input class="rq-txt" placeholder="One requirement, e.g. Nightly sync of approved spends to ERPNext" value="${esc(o.text)}"><input class="rq-amt rq-once" type="number" title="One-time ₹" placeholder="once" value="${o.once||''}"><input class="rq-amt rq-mo" type="number" title="Monthly ₹" placeholder="/mo" value="${o.monthly||''}"><input class="rq-amt rq-yr" type="number" title="Yearly ₹" placeholder="/yr" value="${o.yearly||''}"><button type="button" title="Remove" onclick="document.getElementById('${id}').remove()">✕</button></div>`);
+    const inp=box.lastElementChild.querySelector('input.rq-txt');if(inp&&r==null)inp.focus();}
   function openReq(id){
     if(id==null&&!can('add'))return; if(id!=null&&!can('edit'))return;
     closeDrawer(); pendingBrd=null; const p=id!=null?state.projects.find(x=>x.id===id):null;
@@ -463,7 +466,8 @@ const App = (() => {
         <div class="field"><label>Owner (tech)</label><select id="f_owner">${ownerOpts}</select></div>
         ${(p&&can('manage'))?`<div class="field"><label>Creator <span class="no-link">(who created this lead)</span></label><select id="f_creator">${creatorOpts}</select></div>`:''}
         <div class="field full"><label>Deliverable name * <span class="no-link">(only this is required — save and finish later)</span></label><input id="f_title" value="${esc(p?.title||'')}" placeholder="e.g. ERPNext integration for Acme"></div>
-        <div class="field full"><label>Requirements <span class="no-link">(one line each — add as many as you need)</span></label>
+        <div class="field full"><label>Requirements <span class="no-link">(one line each — add a commercial per requirement; the deliverable total below is their sum)</span></label>
+          <div class="reqhead"><span class="rh-txt">Requirement</span><span class="rh-amt">One-time</span><span class="rh-amt">Monthly</span><span class="rh-amt">Yearly</span><span class="rh-x"></span></div>
           <div class="reqedit" id="reqedit"></div>
           <button class="linklike" type="button" onclick="App.addReqRow()">+ Add requirement</button></div>
         <div class="field"><label>Type *</label><select id="f_cat" onchange="App.toggleInteg()">${sel(CATS,p?.cat||'Customization')}</select></div>
@@ -473,7 +477,7 @@ const App = (() => {
         <div class="field"><label>Date status</label><select id="f_duekind">${sel(['Tentative','Finalized'],p?.dueKind||'Tentative')}</select></div>
         <div class="field"><label>Status</label><select id="f_status">${sel(STATUSES,p?.status||'Initial discussion')}</select></div>
         <div class="field"><label>Revised date</label><input id="f_rev" type="date" value="${p?.rev||''}"></div>
-        <div class="field full"><label>Commercial <span class="no-link">(enter at least one — a requirement can have one-time + monthly + yearly)</span></label>
+        <div class="field full"><label>Deliverable commercial total <span class="no-link">(auto-summed from the requirements above when those have amounts; otherwise enter the total here — at least one required)</span></label>
           <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px">
             <div><span class="no-link" style="display:block;font-size:11px;margin-bottom:3px">One-time (₹)</span><input id="f_amount" type="number" value="${p?.amount||''}" placeholder="150000"></div>
             <div><span class="no-link" style="display:block;font-size:11px;margin-bottom:3px">Monthly (₹/mo)</span><input id="f_amount_m" type="number" value="${p?.amountMonthly||''}" placeholder="0"></div>
@@ -500,10 +504,19 @@ const App = (() => {
   function saveReq(id){
     const g=i=>document.getElementById(i).value.trim();
     if(!g('f_title')){toast('Deliverable name is required — the rest you can fill in later.',true);document.getElementById('f_title').focus();return;}
-    const amtOnce=+g('f_amount')||0, amtMo=+g('f_amount_m')||0, amtYr=+g('f_amount_y')||0;
-    if(!(amtOnce||amtMo||amtYr)){toast('Enter at least one commercial amount — one-time, monthly or yearly (even if tentative).',true);document.getElementById('f_amount').focus();return;}
     const docs=[...document.querySelectorAll('#docedit .doceditrow')].map(r=>{const i=r.querySelectorAll('input');return{name:i[0].value.trim(),url:i[1].value.trim()};}).filter(d=>d.name||d.url);
-    const reqs=[...document.querySelectorAll('#reqedit .reqrow input')].map(i=>i.value.trim()).filter(Boolean);
+    const reqs=[...document.querySelectorAll('#reqedit .reqrow')].map(row=>({
+      text:(row.querySelector('.rq-txt')?.value||'').trim(),
+      once:+(row.querySelector('.rq-once')?.value)||0,
+      monthly:+(row.querySelector('.rq-mo')?.value)||0,
+      yearly:+(row.querySelector('.rq-yr')?.value)||0
+    })).filter(r=>r.text);
+    // If any requirement carries a commercial, the deliverable total = sum of the requirements; else use the manual total fields.
+    const reqMoney=reqs.some(r=>r.once||r.monthly||r.yearly);
+    const amtOnce=reqMoney?reqs.reduce((s,r)=>s+r.once,0):(+g('f_amount')||0);
+    const amtMo=reqMoney?reqs.reduce((s,r)=>s+r.monthly,0):(+g('f_amount_m')||0);
+    const amtYr=reqMoney?reqs.reduce((s,r)=>s+r.yearly,0):(+g('f_amount_y')||0);
+    if(!(amtOnce||amtMo||amtYr)){toast('Enter at least one commercial amount — on a requirement above, or in the deliverable total (even if tentative).',true);document.getElementById('f_amount').focus();return;}
     const uploadIds=[...document.querySelectorAll('#uploadedit .uprow')].map(r=>+r.dataset.fid).filter(Boolean);
     const note=(document.getElementById('f_note')?document.getElementById('f_note').value.trim():'');
     const body={client:g('f_client'),owner:g('f_owner'),title:g('f_title'),reqs,cat:g('f_cat'),folder:g('f_folder'),
@@ -526,7 +539,7 @@ const App = (() => {
       const f=data.fields||{};
       const setv=(id,v)=>{const el=document.getElementById(id); if(el&&v!=null&&v!=='')el.value=v;};
       setv('f_client',f.client); setv('f_title',f.title);
-      if(f.desc){const fr=document.querySelector('#reqedit .reqrow input'); if(fr&&!fr.value)fr.value=f.desc; else if(!fr)addReqRow(f.desc);}
+      if(f.desc){const fr=document.querySelector('#reqedit .reqrow .rq-txt'); if(fr&&!fr.value)fr.value=f.desc; else if(!fr)addReqRow(f.desc);}
       if(Array.isArray(f.reqs))f.reqs.forEach(t=>{if(t)addReqRow(t);});
       if(f.cat){const c=document.getElementById('f_cat'); if(c){c.value=f.cat; toggleInteg();}}
       if(catHasApi(f.cat))setv('f_integ',f.integ);

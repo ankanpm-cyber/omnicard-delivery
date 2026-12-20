@@ -569,7 +569,7 @@ const App = (() => {
 
   /* ---------- wire up ---------- */
   document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeModal();closeDrawer();}});
-  document.getElementById('modalbg').addEventListener('click',e=>{if(e.target.id==='modalbg')closeModal();});
+  // Modal/drawer only close via the ✕ or Cancel button (or Esc) — not by clicking the background.
   document.querySelectorAll('.nav-item').forEach(n=>n.addEventListener('click',()=>go(n.dataset.route)));
   boot();
 

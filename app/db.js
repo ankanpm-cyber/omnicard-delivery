@@ -66,6 +66,9 @@ async function init() {
   // Creator = who added the lead (mandatory). Backfill existing rows to Ankan (only blanks).
   await pool.query(`ALTER TABLE projects ADD COLUMN IF NOT EXISTS creator TEXT`);
   await pool.query(`UPDATE projects SET creator='Ankan' WHERE creator IS NULL OR creator=''`);
+  // Commercial split: existing `amount` stays the one-time charge; add recurring monthly/yearly (default 0).
+  await pool.query(`ALTER TABLE projects ADD COLUMN IF NOT EXISTS amount_monthly BIGINT DEFAULT 0`);
+  await pool.query(`ALTER TABLE projects ADD COLUMN IF NOT EXISTS amount_yearly BIGINT DEFAULT 0`);
 
   await pool.query(`CREATE TABLE IF NOT EXISTS documents (
     id SERIAL PRIMARY KEY,

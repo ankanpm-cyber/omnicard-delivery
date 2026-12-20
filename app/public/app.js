@@ -6,7 +6,7 @@ const App = (() => {
   const PIPE_ST=['Initial discussion','BRD sent','Proposal sent'];
   const DEV_ST=['Deal closed','Handed to tech','Development started','On UAT'];
   const DELIV_ST=['On production'];
-  const sumBy=(P,arr)=>P.filter(p=>arr.includes(p.status)).reduce((s,p)=>s+(+p.amount||0),0);
+  const sumBy=(P,arr)=>P.filter(p=>arr.includes(p.status)).reduce((s,p)=>s+comTotal(p),0);
   const DONE='On production';
   const SCLASS={'Initial discussion':'wait','BRD sent':'sky','Proposal sent':'new','Deal closed':'uat','Handed to tech':'indigo','Development started':'prog','On UAT':'teal','On production':'done'};
   const PERMS=[['view','View'],['add','Add requirements'],['edit','Edit & update'],['delete','Delete'],['manage','Manage users']];
@@ -26,6 +26,8 @@ const App = (() => {
   const commType=c=>c==='Quoted'?'Quoted':(CLOSED_COMM.includes(c)?'Final commercial':'Tentative');
   const commColor=c=>c==='Quoted'?'var(--wait)':(CLOSED_COMM.includes(c)?'var(--done)':'#94a3b8');
   const commBadge=c=>{const t=commType(c);const sub=CLOSED_COMM.includes(c)?` <span class="no-link">· ${esc(c)}</span>`:'';return `<span style="color:${commColor(c)};font-weight:600">${t}</span>${sub}`;};
+  // Commercial amount is split into one-time + monthly + yearly. comTotal sums them for roll-ups; comDisplay shows the breakdown.
+  const comTotal=p=>(+p.amount||0)+(+(p.amountMonthly)||0)+(+(p.amountYearly)||0);
 
   /* ---------- api ---------- */
   const api={
@@ -46,6 +48,8 @@ const App = (() => {
   const esc=s=>(s==null?'':String(s)).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   const money=n=>n?'₹'+Number(n).toLocaleString('en-IN'):'—';
   const moneyShort=n=>{n=+n||0;return n>=1e7?'₹'+(n/1e7).toFixed(2)+'Cr':n>=1e5?'₹'+(n/1e5).toFixed(1)+'L':'₹'+n.toLocaleString('en-IN');};
+  // Breakdown display: shows only the non-zero commercial parts (one-time / monthly / yearly).
+  function comDisplay(p){const parts=[];if(+p.amount)parts.push(money(p.amount)+' <span class="no-link">one-time</span>');if(+(p.amountMonthly))parts.push(money(p.amountMonthly)+' <span class="no-link">/mo</span>');if(+(p.amountYearly))parts.push(money(p.amountYearly)+' <span class="no-link">/yr</span>');return parts.length?parts.join('<br>'):'—';}
   const fmt=d=>d?new Date(d).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'2-digit'}):'—';
   const fmtDT=ts=>new Date(ts).toLocaleString('en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'});
   const daysTo=d=>Math.round((new Date(d)-new Date(new Date().toDateString()))/864e5);
@@ -146,7 +150,7 @@ const App = (() => {
   }
 
   function wStageAmount(P){
-    const rows=STATUSES.map(s=>({s,val:P.filter(p=>p.status===s).reduce((a,p)=>a+(+p.amount||0),0),n:P.filter(p=>p.status===s).length})).filter(x=>x.n);
+    const rows=STATUSES.map(s=>({s,val:P.filter(p=>p.status===s).reduce((a,p)=>a+comTotal(p),0),n:P.filter(p=>p.status===s).length})).filter(x=>x.n);
     const max=Math.max(1,...rows.map(r=>r.val));
     const total=rows.reduce((a,r)=>a+r.val,0);
     const body=rows.length?rows.map(r=>`
@@ -201,7 +205,7 @@ const App = (() => {
   function wFunnel(P){
     // Grouped by commercial TYPE: Tentative (not quoted) → Quoted → Final commercial (signed off / invoiced / paid).
     const buckets=[{s:'Tentative',m:['Not quoted yet'],col:'#94a3b8'},{s:'Quoted',m:['Quoted'],col:'var(--wait)'},{s:'Final commercial',m:CLOSED_COMM,col:'var(--done)'}];
-    const data=buckets.map(b=>({s:b.s,col:b.col,val:P.filter(p=>b.m.includes(p.comm)).reduce((a,p)=>a+(+p.amount||0),0),n:P.filter(p=>b.m.includes(p.comm)).length}));
+    const data=buckets.map(b=>({s:b.s,col:b.col,val:P.filter(p=>b.m.includes(p.comm)).reduce((a,p)=>a+comTotal(p),0),n:P.filter(p=>b.m.includes(p.comm)).length}));
     const max=Math.max(1,...data.map(d=>d.val));
     return `<div class="panel"><h3>Commercial pipeline <span class="h-sub">by commercial type</span></h3><div class="funnel">${data.map(d=>`
       <div class="fn-row"><div class="fn-lbl">${d.s}<small>${d.n} project${d.n!==1?'s':''}</small></div>
@@ -250,7 +254,7 @@ const App = (() => {
     const rows=board==='closed'
       ? set.sort((a,b)=>((isLate(b)?1:0)-(isLate(a)?1:0))||((a.due||'9999-99-99').localeCompare(b.due||'9999-99-99')))
       : set.sort((a,b)=>(a.seen-b.seen)||((a.due||'').localeCompare(b.due||'')));
-    const sum=arr=>arr.reduce((s,p)=>s+(+p.amount||0),0);
+    const sum=arr=>arr.reduce((s,p)=>s+comTotal(p),0);
     const weekN=arr=>arr.filter(p=>{if(p.status===DONE||!p.due)return false;const n=daysTo(p.due);return n>=0&&n<=7;}).length;
     const kpis=board==='closed'
       ? `<div class="bk"><b>${moneyShort(sum(closed))}</b><span>Committed value</span></div><div class="bk"><b style="color:var(--risk)">${closed.filter(isLate).length}</b><span>Overdue</span></div><div class="bk"><b>${weekN(closed)}</b><span>Due this week</span></div>`
@@ -286,7 +290,7 @@ const App = (() => {
         <td><span class="pill ${SCLASS[p.status]}">${p.status}</span></td>
         <td>${p.owner?`<span style="display:inline-flex;align-items:center;gap:7px"><span class="av-sm" style="background:${avColor(p.owner)}">${initials(p.owner)}</span>${esc(p.owner)}</span>`:'<span class="no-link">— not assigned —</span>'}</td>
         <td>${p.creator?`<span style="display:inline-flex;align-items:center;gap:7px"><span class="av-sm" style="background:${avColor(p.creator)}">${initials(p.creator)}</span>${esc(p.creator)}</span>`:'<span class="no-link">—</span>'}</td>
-        <td>${money(p.amount)}<br>${commBadge(p.comm)}</td>
+        <td>${comDisplay(p)}<br>${commBadge(p.comm)}</td>
         <td class="cell-link">${p.brd?`<button class="btn sm" onclick="event.stopPropagation();App.downloadBrd(${p.id})" title="Download ${esc(p.brd.filename)}">⬇ Download BRD</button>`:(p.files&&p.files.length?`<button class="btn sm" onclick="event.stopPropagation();App.downloadFile(${p.files[0].id})" title="Download ${esc(p.files[0].filename)}">⬇ Download BRD</button>`:'')}${p.folder?`<a class="btn sm" href="${esc(p.folder)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="Open the mother folder in OneDrive">📁 Mother folder</a>`:''}${(!p.brd&&!(p.files&&p.files.length)&&!p.folder)?'<span class="no-link">—</span>':''}</td></tr>`;}).join('');
     return `${seg}<div class="tablecard"><div class="tscroll"><table><thead><tr>
       <th>Deliverable</th><th>Customer</th><th>Type</th><th>Delivery</th><th>Status</th><th>Owner</th><th>Creator</th><th>Commercial</th><th>Documents</th>
@@ -298,7 +302,7 @@ const App = (() => {
 
   /* ---------- CLIENTS ---------- */
   function viewClients(){
-    const vsum=a=>a.reduce((s,p)=>s+(+p.amount||0),0);
+    const vsum=a=>a.reduce((s,p)=>s+comTotal(p),0);
     const names=[...new Set(filtered().map(p=>p.client).filter(Boolean))];
     const rows=names.map(c=>{
       const ps=state.projects.filter(p=>p.client===c);
@@ -389,7 +393,7 @@ const App = (() => {
           <div><div class="k">Owner</div>${esc(p.owner||'Unassigned')}</div>
           <div><div class="k">Creator</div>${esc(p.creator||'—')}</div>
           <div><div class="k">Priority</div>${esc(p.prio)}</div>
-          <div><div class="k">Commercial</div>${money(p.amount)} · ${commBadge(p.comm)}</div>
+          <div><div class="k">Commercial · ${commBadge(p.comm)}</div>${comDisplay(p)}</div>
           ${p.reason?`<div style="grid-column:1/-1"><div class="k">Delay reason</div>${esc(p.reason)}</div>`:''}
         </div>
         ${(p.reqs&&p.reqs.length)?`<div class="sec">Requirements <span class="no-link">(${p.reqs.length})</span></div><ol class="reqlist">${p.reqs.map(t=>`<li>${esc(t)}</li>`).join('')}</ol>`:(p.desc?`<div class="sec">Requirements</div><div class="reqnote">${esc(p.desc)}</div>`:'')}
@@ -469,7 +473,12 @@ const App = (() => {
         <div class="field"><label>Date status</label><select id="f_duekind">${sel(['Tentative','Finalized'],p?.dueKind||'Tentative')}</select></div>
         <div class="field"><label>Status</label><select id="f_status">${sel(STATUSES,p?.status||'Initial discussion')}</select></div>
         <div class="field"><label>Revised date</label><input id="f_rev" type="date" value="${p?.rev||''}"></div>
-        <div class="field"><label>Commercial (₹)</label><input id="f_amount" type="number" value="${p?.amount||''}" placeholder="150000"></div>
+        <div class="field full"><label>Commercial <span class="no-link">(enter at least one — a requirement can have one-time + monthly + yearly)</span></label>
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px">
+            <div><span class="no-link" style="display:block;font-size:11px;margin-bottom:3px">One-time (₹)</span><input id="f_amount" type="number" value="${p?.amount||''}" placeholder="150000"></div>
+            <div><span class="no-link" style="display:block;font-size:11px;margin-bottom:3px">Monthly (₹/mo)</span><input id="f_amount_m" type="number" value="${p?.amountMonthly||''}" placeholder="0"></div>
+            <div><span class="no-link" style="display:block;font-size:11px;margin-bottom:3px">Yearly (₹/yr)</span><input id="f_amount_y" type="number" value="${p?.amountYearly||''}" placeholder="0"></div>
+          </div></div>
         <div class="field"><label>Commercial status <span class="no-link">(Not quoted = Tentative · Signed off/Invoiced/Paid = Final)</span></label><select id="f_comm">${sel(['Not quoted yet','Quoted','Signed off','Invoiced','Paid'],p?.comm||'Not quoted yet')}</select></div>
         <div class="field full"><label>Delay reason (if revised)</label><input id="f_reason" value="${esc(p?.reason||'')}" placeholder="optional"></div>
         <div class="field full"><label>📁 Mother folder <span class="no-link">(OneDrive link — where all documents live, optional)</span></label><input id="f_folder" value="${esc(p?.folder||'')}" placeholder="https://onedrive.…/this-client-folder"></div>
@@ -491,12 +500,14 @@ const App = (() => {
   function saveReq(id){
     const g=i=>document.getElementById(i).value.trim();
     if(!g('f_title')){toast('Deliverable name is required — the rest you can fill in later.',true);document.getElementById('f_title').focus();return;}
+    const amtOnce=+g('f_amount')||0, amtMo=+g('f_amount_m')||0, amtYr=+g('f_amount_y')||0;
+    if(!(amtOnce||amtMo||amtYr)){toast('Enter at least one commercial amount — one-time, monthly or yearly (even if tentative).',true);document.getElementById('f_amount').focus();return;}
     const docs=[...document.querySelectorAll('#docedit .doceditrow')].map(r=>{const i=r.querySelectorAll('input');return{name:i[0].value.trim(),url:i[1].value.trim()};}).filter(d=>d.name||d.url);
     const reqs=[...document.querySelectorAll('#reqedit .reqrow input')].map(i=>i.value.trim()).filter(Boolean);
     const uploadIds=[...document.querySelectorAll('#uploadedit .uprow')].map(r=>+r.dataset.fid).filter(Boolean);
     const note=(document.getElementById('f_note')?document.getElementById('f_note').value.trim():'');
     const body={client:g('f_client'),owner:g('f_owner'),title:g('f_title'),reqs,cat:g('f_cat'),folder:g('f_folder'),
-      integ:g('f_integ'),prio:g('f_prio'),due:g('f_due'),dueKind:g('f_duekind'),status:g('f_status'),rev:g('f_rev'),amount:g('f_amount'),comm:g('f_comm'),reason:g('f_reason'),docs,uploadIds};
+      integ:g('f_integ'),prio:g('f_prio'),due:g('f_due'),dueKind:g('f_duekind'),status:g('f_status'),rev:g('f_rev'),amount:amtOnce,amountMonthly:amtMo,amountYearly:amtYr,comm:g('f_comm'),reason:g('f_reason'),docs,uploadIds};
     const cr=document.getElementById('f_creator'); if(cr&&cr.value)body.creator=cr.value;
     if(pendingBrd&&pendingBrd.fileId)body.brdFileId=pendingBrd.fileId;
     mutate(async()=>{ let pid=id;

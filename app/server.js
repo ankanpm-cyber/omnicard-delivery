@@ -29,7 +29,7 @@ function mapProject(x, docs, notes, brds, files) {
   const brd = (brds || []).filter(b => b.project_id === x.id).sort((a,b)=>b.id-a.id)[0];
   return {
     id:x.id, client:x.client, owner:x.owner, cat:x.cat, integ:x.integ, title:x.title, desc:x.descr,
-    prio:x.prio, amount:Number(x.amount)||0, comm:x.comm, due:x.due, status:x.status, rev:x.rev,
+    prio:x.prio, amount:Number(x.amount)||0, amountMonthly:Number(x.amount_monthly)||0, amountYearly:Number(x.amount_yearly)||0, comm:x.comm, due:x.due, status:x.status, rev:x.rev,
     reason:x.reason, seen:x.seen, created:x.created, creator:x.creator||'', dueKind:x.due_kind||'Tentative', folder:x.folder||'',
     deletedAt:x.deleted_at||null,
     reqs: Array.isArray(x.reqs) ? x.reqs : [],
@@ -81,17 +81,19 @@ async function upsertProject(id, b, creatorName) {
   const reqs = JSON.stringify(Array.isArray(b.reqs) ? b.reqs.map(t => String(t).trim()).filter(Boolean) : []);
   const dueKind = b.dueKind === 'Finalized' ? 'Finalized' : 'Tentative';
   const folder = (b.folder || '').trim();
+  const amtM = Number(b.amountMonthly)||0, amtY = Number(b.amountYearly)||0;
   const v = [b.client||'', b.owner||'', cat, hasApi?(b.integ||''):'', b.title, b.desc||'',
             b.prio||'Medium', Number(b.amount)||0, b.comm||'Not quoted yet', b.due||'', b.status||'Initial discussion', b.rev||'', b.reason||''];
   let pid;
   if (id) {
     await pool.query(`UPDATE projects SET client=$1,owner=$2,cat=$3,integ=$4,title=$5,descr=$6,prio=$7,
-      amount=$8,comm=$9,due=$10,status=$11,rev=$12,reason=$13,reqs=$14,due_kind=$15,folder=$16 WHERE id=$17`, [...v, reqs, dueKind, folder, id]);
+      amount=$8,comm=$9,due=$10,status=$11,rev=$12,reason=$13,reqs=$14,due_kind=$15,folder=$16,amount_monthly=$17,amount_yearly=$18 WHERE id=$19`,
+      [...v, reqs, dueKind, folder, amtM, amtY, id]);
     pid = id;
   } else {
-    const r = await pool.query(`INSERT INTO projects(client,owner,cat,integ,title,descr,prio,amount,comm,due,status,rev,reason,reqs,due_kind,folder,seen,created,creator)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,false,$17,$18) RETURNING id`,
-      [...v, reqs, dueKind, folder, new Date().toISOString().slice(0,10), creatorName || 'Ankan']);
+    const r = await pool.query(`INSERT INTO projects(client,owner,cat,integ,title,descr,prio,amount,comm,due,status,rev,reason,reqs,due_kind,folder,amount_monthly,amount_yearly,seen,created,creator)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,false,$19,$20) RETURNING id`,
+      [...v, reqs, dueKind, folder, amtM, amtY, new Date().toISOString().slice(0,10), creatorName || 'Ankan']);
     pid = r.rows[0].id;
   }
   await pool.query('DELETE FROM documents WHERE project_id=$1', [pid]);

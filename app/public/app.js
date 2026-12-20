@@ -22,6 +22,10 @@ const App = (() => {
   const CLOSED_COMM=['Signed off','Invoiced','Paid'];
   // Commercial is "closed/actual" once the deliverable reaches Deal closed or beyond; tentative before that.
   const isDealClosed=p=>STATUSES.indexOf(p.status) >= STATUSES.indexOf('Deal closed');
+  // Commercial TYPE derived from the commercial status: Tentative (not quoted) → Quoted → Final commercial.
+  const commType=c=>c==='Quoted'?'Quoted':(CLOSED_COMM.includes(c)?'Final commercial':'Tentative');
+  const commColor=c=>c==='Quoted'?'var(--wait)':(CLOSED_COMM.includes(c)?'var(--done)':'#94a3b8');
+  const commBadge=c=>{const t=commType(c);const sub=CLOSED_COMM.includes(c)?` <span class="no-link">· ${esc(c)}</span>`:'';return `<span style="color:${commColor(c)};font-weight:600">${t}</span>${sub}`;};
 
   /* ---------- api ---------- */
   const api={
@@ -95,7 +99,7 @@ const App = (() => {
   function go(r){ route=r; search=''; document.getElementById('gsearch').value=''; document.getElementById('sidebar').classList.remove('open'); render(); }
   function onSearch(v){ search=v.toLowerCase(); if(route==='requirements'||route==='clients')render(); else{ route='requirements'; render(); } }
 
-  const TITLES={overview:['Overview','Delivery health at a glance'],requirements:['Deliverables','Tentative vs closed commercial — split by commercial status'],
+  const TITLES={overview:['Overview','Delivery health at a glance'],requirements:['Deliverables','Pipeline vs closed — split by delivery status'],
     clients:['Clients','Projects grouped by customer'],users:['Users & Permissions','Control who can see and do what'],
     deleted:['Deleted items','Removed deliverables — restore them, or delete permanently'],settings:['Settings','Workspace configuration']};
 
@@ -195,12 +199,13 @@ const App = (() => {
   }
 
   function wFunnel(P){
-    const stages=['Not quoted yet','Quoted','Signed off','Invoiced','Paid'], col={'Not quoted yet':'#94a3b8','Quoted':'var(--wait)','Signed off':'var(--new)','Invoiced':'var(--prog)','Paid':'var(--done)'};
-    const data=stages.map(s=>({s,val:P.filter(p=>p.comm===s).reduce((a,p)=>a+(+p.amount||0),0),n:P.filter(p=>p.comm===s).length}));
+    // Grouped by commercial TYPE: Tentative (not quoted) → Quoted → Final commercial (signed off / invoiced / paid).
+    const buckets=[{s:'Tentative',m:['Not quoted yet'],col:'#94a3b8'},{s:'Quoted',m:['Quoted'],col:'var(--wait)'},{s:'Final commercial',m:CLOSED_COMM,col:'var(--done)'}];
+    const data=buckets.map(b=>({s:b.s,col:b.col,val:P.filter(p=>b.m.includes(p.comm)).reduce((a,p)=>a+(+p.amount||0),0),n:P.filter(p=>b.m.includes(p.comm)).length}));
     const max=Math.max(1,...data.map(d=>d.val));
-    return `<div class="panel"><h3>Commercial pipeline</h3><div class="funnel">${data.map(d=>`
+    return `<div class="panel"><h3>Commercial pipeline <span class="h-sub">by commercial type</span></h3><div class="funnel">${data.map(d=>`
       <div class="fn-row"><div class="fn-lbl">${d.s}<small>${d.n} project${d.n!==1?'s':''}</small></div>
-        <div class="fn-barwrap"><div class="fn-bar" style="width:${d.val/max*100}%;background:${col[d.s]}"></div></div>
+        <div class="fn-barwrap"><div class="fn-bar" style="width:${d.val/max*100}%;background:${d.col}"></div></div>
         <div class="fn-val">${moneyShort(d.val)}</div></div>`).join('')}</div></div>`;
   }
 
@@ -249,7 +254,7 @@ const App = (() => {
     const weekN=arr=>arr.filter(p=>{if(p.status===DONE||!p.due)return false;const n=daysTo(p.due);return n>=0&&n<=7;}).length;
     const kpis=board==='closed'
       ? `<div class="bk"><b>${moneyShort(sum(closed))}</b><span>Committed value</span></div><div class="bk"><b style="color:var(--risk)">${closed.filter(isLate).length}</b><span>Overdue</span></div><div class="bk"><b>${weekN(closed)}</b><span>Due this week</span></div>`
-      : `<div class="bk"><b>${pipe.filter(p=>p.comm==='Not quoted yet').length}</b><span>Not quoted yet</span></div><div class="bk"><b>${pipe.filter(p=>p.comm==='Quoted').length}</b><span>Quoted</span></div><div class="bk"><b>${moneyShort(sum(pipe))}</b><span>Pipeline value</span></div>`;
+      : `<div class="bk"><b>${pipe.filter(p=>p.comm==='Not quoted yet').length}</b><span>Tentative</span></div><div class="bk"><b>${pipe.filter(p=>p.comm==='Quoted').length}</b><span>Quoted</span></div><div class="bk"><b>${moneyShort(sum(pipe))}</b><span>Pipeline value</span></div>`;
     const owners=(state.users||[]).map(u=>u.name);
     const ownerSel=`<select class="ownersel" onchange="App.setOwnerFilter(this.value)">
       <option value="" ${!ownerFilter?'selected':''}>All owners</option>
@@ -259,8 +264,8 @@ const App = (() => {
     const seg=`<div class="boardbar">
       <div class="boardleft">
         <div class="boardseg">
-          <button class="${board==='closed'?'on':''}" onclick="App.setBoard('closed')">✅ Closed commercial <span>${closed.length}</span></button>
-          <button class="${board!=='closed'?'on':''}" onclick="App.setBoard('pipeline')">🗂 Tentative commercial <span>${pipe.length}</span></button>
+          <button class="${board==='closed'?'on':''}" onclick="App.setBoard('closed')">✅ Closed <span>${closed.length}</span></button>
+          <button class="${board!=='closed'?'on':''}" onclick="App.setBoard('pipeline')">🗂 Pipeline <span>${pipe.length}</span></button>
         </div>
         ${!can('ownonly')?`<div class="boardseg scopeseg">
           <button class="${scope!=='mine'?'on':''}" onclick="App.setScope('all')">All deliverables</button>
@@ -281,7 +286,7 @@ const App = (() => {
         <td><span class="pill ${SCLASS[p.status]}">${p.status}</span></td>
         <td>${p.owner?`<span style="display:inline-flex;align-items:center;gap:7px"><span class="av-sm" style="background:${avColor(p.owner)}">${initials(p.owner)}</span>${esc(p.owner)}</span>`:'<span class="no-link">— not assigned —</span>'}</td>
         <td>${p.creator?`<span style="display:inline-flex;align-items:center;gap:7px"><span class="av-sm" style="background:${avColor(p.creator)}">${initials(p.creator)}</span>${esc(p.creator)}</span>`:'<span class="no-link">—</span>'}</td>
-        <td>${money(p.amount)}<br><span class="no-link">${esc(p.comm)}</span></td>
+        <td>${money(p.amount)}<br>${commBadge(p.comm)}</td>
         <td class="cell-link">${p.brd?`<button class="btn sm" onclick="event.stopPropagation();App.downloadBrd(${p.id})" title="Download ${esc(p.brd.filename)}">⬇ Download BRD</button>`:(p.files&&p.files.length?`<button class="btn sm" onclick="event.stopPropagation();App.downloadFile(${p.files[0].id})" title="Download ${esc(p.files[0].filename)}">⬇ Download BRD</button>`:'')}${p.folder?`<a class="btn sm" href="${esc(p.folder)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="Open the mother folder in OneDrive">📁 Mother folder</a>`:''}${(!p.brd&&!(p.files&&p.files.length)&&!p.folder)?'<span class="no-link">—</span>':''}</td></tr>`;}).join('');
     return `${seg}<div class="tablecard"><div class="tscroll"><table><thead><tr>
       <th>Deliverable</th><th>Customer</th><th>Type</th><th>Delivery</th><th>Status</th><th>Owner</th><th>Creator</th><th>Commercial</th><th>Documents</th>
@@ -384,7 +389,7 @@ const App = (() => {
           <div><div class="k">Owner</div>${esc(p.owner||'Unassigned')}</div>
           <div><div class="k">Creator</div>${esc(p.creator||'—')}</div>
           <div><div class="k">Priority</div>${esc(p.prio)}</div>
-          <div><div class="k">Commercial</div>${money(p.amount)} · ${esc(p.comm)}</div>
+          <div><div class="k">Commercial</div>${money(p.amount)} · ${commBadge(p.comm)}</div>
           ${p.reason?`<div style="grid-column:1/-1"><div class="k">Delay reason</div>${esc(p.reason)}</div>`:''}
         </div>
         ${(p.reqs&&p.reqs.length)?`<div class="sec">Requirements <span class="no-link">(${p.reqs.length})</span></div><ol class="reqlist">${p.reqs.map(t=>`<li>${esc(t)}</li>`).join('')}</ol>`:(p.desc?`<div class="sec">Requirements</div><div class="reqnote">${esc(p.desc)}</div>`:'')}
@@ -465,7 +470,7 @@ const App = (() => {
         <div class="field"><label>Status</label><select id="f_status">${sel(STATUSES,p?.status||'Initial discussion')}</select></div>
         <div class="field"><label>Revised date</label><input id="f_rev" type="date" value="${p?.rev||''}"></div>
         <div class="field"><label>Commercial (₹)</label><input id="f_amount" type="number" value="${p?.amount||''}" placeholder="150000"></div>
-        <div class="field"><label>Commercial status</label><select id="f_comm">${sel(['Not quoted yet','Quoted','Signed off','Invoiced','Paid'],p?.comm||'Not quoted yet')}</select></div>
+        <div class="field"><label>Commercial status <span class="no-link">(Not quoted = Tentative · Signed off/Invoiced/Paid = Final)</span></label><select id="f_comm">${sel(['Not quoted yet','Quoted','Signed off','Invoiced','Paid'],p?.comm||'Not quoted yet')}</select></div>
         <div class="field full"><label>Delay reason (if revised)</label><input id="f_reason" value="${esc(p?.reason||'')}" placeholder="optional"></div>
         <div class="field full"><label>📁 Mother folder <span class="no-link">(OneDrive link — where all documents live, optional)</span></label><input id="f_folder" value="${esc(p?.folder||'')}" placeholder="https://onedrive.…/this-client-folder"></div>
         <div class="field full"><label>Documents</label>

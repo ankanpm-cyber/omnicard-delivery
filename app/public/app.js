@@ -20,7 +20,8 @@ const App = (() => {
   const state={ me:null, users:[], projects:[] };
   let route='overview', search='', openId=null, docSeq=0, reqSeq=0, pendingBrd=null, board='pipeline', ownerFilter='', scope='all';
   const CLOSED_COMM=['Signed off','Invoiced','Paid'];
-  const isDealClosed=p=>CLOSED_COMM.includes(p.comm);
+  // Commercial is "closed/actual" once the deliverable reaches Deal closed or beyond; tentative before that.
+  const isDealClosed=p=>STATUSES.indexOf(p.status) >= STATUSES.indexOf('Deal closed');
 
   /* ---------- api ---------- */
   const api={
@@ -269,8 +270,8 @@ const App = (() => {
       </div>
       <div class="boardkpis">${kpis}</div></div>
       <div class="boardnote ${board==='closed'?'bn-closed':'bn-pipe'}">${board==='closed'
-        ? '✓ Deal closed — signed off, invoiced or paid. Delivery dates are committed, so overdue items need action first.'
-        : '○ Deal not closed yet — not quoted or only quoted. Timelines here are still tentative.'}</div>`;
+        ? '✓ Status is Deal closed or beyond — the commercial value is actual/committed, so overdue items need action first.'
+        : '○ Still at discussion / BRD sent / proposal sent — the commercial value here is tentative until the deal is closed.'}</div>`;
     const body=!rows.length?`<tr><td colspan="9" class="empty">No deliverables in this board${search?' match your search':''}.</td></tr>`:rows.map(p=>{const d=dueInfo(p);
       return `<tr onclick="App.openDrawer(${p.id})">
         <td class="c-req"><span class="prio-dot pd-${p.prio}"></span>${!p.seen?'<span class="badge-new">NEW</span>':''}${esc(p.title)}</td>

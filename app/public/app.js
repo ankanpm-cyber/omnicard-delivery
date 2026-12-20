@@ -435,6 +435,7 @@ const App = (() => {
     if(id==null&&!can('add'))return; if(id!=null&&!can('edit'))return;
     closeDrawer(); pendingBrd=null; const p=id!=null?state.projects.find(x=>x.id===id):null;
     const ownerOpts='<option value="">— unassigned —</option>'+state.users.map(u=>`<option ${(p?p.owner===u.name:(can('ownonly')&&state.me&&state.me.name===u.name))?'selected':''}>${esc(u.name)}</option>`).join('');
+    const creatorOpts=state.users.map(u=>`<option ${p&&p.creator===u.name?'selected':''}>${esc(u.name)}</option>`).join('');
     const clientOpts=[...new Set(state.projects.map(x=>x.client).filter(Boolean))].sort().map(c=>`<option value="${esc(c)}"></option>`).join('');
     const sel=(arr,v)=>arr.map(o=>`<option ${o===v?'selected':''}>${o}</option>`).join('');
     const brdHint=p&&p.brd?('Current file: '+esc(p.brd.filename)+' — upload a new one to replace it.')
@@ -450,6 +451,7 @@ const App = (() => {
         </div>
         <div class="field"><label>Customer</label><input id="f_client" list="clientList" autocomplete="off" value="${esc(p?.client||'')}" placeholder="Start typing — existing clients suggest"><datalist id="clientList">${clientOpts}</datalist></div>
         <div class="field"><label>Owner (tech)</label><select id="f_owner">${ownerOpts}</select></div>
+        ${(p&&can('manage'))?`<div class="field"><label>Creator <span class="no-link">(who created this lead)</span></label><select id="f_creator">${creatorOpts}</select></div>`:''}
         <div class="field full"><label>Deliverable name * <span class="no-link">(only this is required — save and finish later)</span></label><input id="f_title" value="${esc(p?.title||'')}" placeholder="e.g. ERPNext integration for Acme"></div>
         <div class="field full"><label>Requirements <span class="no-link">(one line each — add as many as you need)</span></label>
           <div class="reqedit" id="reqedit"></div>
@@ -489,6 +491,7 @@ const App = (() => {
     const note=(document.getElementById('f_note')?document.getElementById('f_note').value.trim():'');
     const body={client:g('f_client'),owner:g('f_owner'),title:g('f_title'),reqs,cat:g('f_cat'),folder:g('f_folder'),
       integ:g('f_integ'),prio:g('f_prio'),due:g('f_due'),dueKind:g('f_duekind'),status:g('f_status'),rev:g('f_rev'),amount:g('f_amount'),comm:g('f_comm'),reason:g('f_reason'),docs,uploadIds};
+    const cr=document.getElementById('f_creator'); if(cr&&cr.value)body.creator=cr.value;
     if(pendingBrd&&pendingBrd.fileId)body.brdFileId=pendingBrd.fileId;
     mutate(async()=>{ let pid=id;
       if(id)await api.put(`/api/projects/${id}`,body); else {const saved=await api.post('/api/projects',body); pid=saved.id;}

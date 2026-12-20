@@ -138,7 +138,11 @@ app.post('/api/projects', auth, perm('add'), async (req, res) => {
 });
 app.put('/api/projects/:id', auth, perm('edit'), async (req, res) => {
   if (!(await canTouch(req, +req.params.id))) return res.status(403).json({ error: 'You can only edit leads you created' });
-  res.json(await upsertProject(+req.params.id, req.body));
+  await upsertProject(+req.params.id, req.body);
+  // Only admins (manage) may reassign who created a lead.
+  if (req.user.perms.manage && typeof req.body.creator === 'string' && req.body.creator.trim())
+    await pool.query('UPDATE projects SET creator=$1 WHERE id=$2', [req.body.creator.trim(), +req.params.id]);
+  res.json(await getProject(+req.params.id));
 });
 
 app.patch('/api/projects/:id', auth, perm('edit'), async (req, res) => {

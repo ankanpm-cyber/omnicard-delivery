@@ -78,6 +78,7 @@ const App = (() => {
     document.querySelectorAll('.admin-only').forEach(e=>e.style.display=can('manage')?'':'none');
     document.getElementById('sideUser').innerHTML=`<div class="av" style="background:${avColor(m.name)}">${initials(m.name)}</div>
       <div style="flex:1;min-width:0"><div class="nm">${esc(m.name)}</div><div class="rl">${esc(m.role)}</div></div>
+      <button class="sb-ic" onclick="App.openPw()" title="Change password">🔑</button>
       <button class="logout" onclick="App.logout()" title="Sign out">Sign out</button>`;
     document.getElementById('addBtn').disabled=!can('add');
     document.querySelectorAll('.nav-item').forEach(n=>n.classList.toggle('active',n.dataset.route===route));
@@ -313,10 +314,16 @@ const App = (() => {
   }
 
   function viewSettings(){
-    return `<div class="panel" style="max-width:660px"><h3>Workspace</h3><div class="pb">
+    return `<div class="panel" style="max-width:660px;margin-bottom:18px"><h3>Your account</h3><div class="pb">
+      <div class="meta"><div><div class="k">Name</div>${esc(state.me.name)}</div>
+      <div><div class="k">Email</div>${esc(state.me.email)}</div>
+      <div><div class="k">Designation</div>${esc(state.me.role)}</div></div>
+      <button class="btn primary" style="margin-top:16px" onclick="App.openPw()">🔑 Change password</button>
+      </div></div>
+      <div class="panel" style="max-width:660px"><h3>Workspace</h3><div class="pb">
       <div class="meta"><div><div class="k">Product</div>Omnicard — Delivery Console</div>
       <div><div class="k">Stack</div>Node + Express · PostgreSQL · Docker</div>
-      <div><div class="k">Running on</div>localhost:5200</div><div><div class="k">Signed in as</div>${esc(state.me.name)} (${esc(state.me.role)})</div>
+      <div><div class="k">Running on</div>${esc(location.host)}</div><div><div class="k">Signed in as</div>${esc(state.me.name)} (${esc(state.me.role)})</div>
       <div><div class="k">Users</div>${state.users.length}</div><div><div class="k">Projects tracked</div>${state.projects.length}</div></div>
       <p style="color:var(--muted);font-size:13px;margin-top:16px">Data is stored in PostgreSQL and shared by everyone who logs in. Theme colours, logo, roles and fields can all be changed — just ask.</p>
       </div></div>`;
@@ -510,22 +517,28 @@ const App = (() => {
   /* ---------- MODAL: user ---------- */
   function openUser(id){
     if(!can('manage'))return; const u=id?state.users.find(x=>x.id==id):null;
-    const roleOpts=Object.keys(ROLE_DEFAULTS).map(r=>`<option ${u&&u.role===r?'selected':''}>${r}</option>`).join('');
-    const perms=u?u.perms:{...ROLE_DEFAULTS['Viewer']};
+    const roleSet=[...new Set([...Object.keys(ROLE_DEFAULTS),...state.users.map(x=>x.role)])].filter(Boolean);
+    const roleOpts=roleSet.map(r=>`<option value="${esc(r)}"></option>`).join('');
+    const perms=u?u.perms:{view:1,add:1,edit:1,delete:0,manage:0};
     const toggles=PERMS.map(p=>`<div class="perm-tog ${perms[p[0]]?'on':''}" data-perm="${p[0]}" onclick="this.classList.toggle('on')">${p[1]}</div>`).join('');
     openModal(`<div class="mhead"><h2>${u?'Edit User':'Add User'}</h2><button class="x" onclick="App.closeModal()">×</button></div>
       <div class="mbody">
         <div class="field"><label>Name *</label><input id="u_name" value="${esc(u?.name||'')}" placeholder="Full name"></div>
         <div class="field"><label>Email *</label><input id="u_email" value="${esc(u?.email||'')}" placeholder="name@omnicard.app"></div>
-        <div class="field"><label>Role</label><select id="u_role" onchange="App.rolePreset()">${roleOpts}</select></div>
+        <div class="field"><label>Designation / Role <span class="no-link">(pick one or type a new one)</span></label>
+          <input id="u_role" list="rolelist" value="${esc(u?.role||'')}" placeholder="e.g. CTO, Product Head, Developer…" oninput="App.rolePreset()" autocomplete="off">
+          <datalist id="rolelist">${roleOpts}</datalist></div>
         <div class="field"><label>Status</label><select id="u_active"><option ${u&&!u.active?'':'selected'}>Active</option><option ${u&&!u.active?'selected':''}>Disabled</option></select></div>
-        ${!u?`<div class="field full"><label>Temporary password</label><input id="u_pw" value="omnicard@123"></div>`:''}
+        ${!u
+          ? `<div class="field full"><label>Temporary password <span class="no-link">(share this with the new user)</span></label><input id="u_pw" value="omnicard@123"></div>`
+          : `<div class="field full"><label>Reset password <span class="no-link">(leave blank to keep current)</span></label><input id="u_pw" type="password" placeholder="Set a new password for this user"></div>`}
         <div class="field full"><label>Permissions <span class="no-link">(role sets defaults — adjust individually)</span></label><div class="perm-matrix" id="permMatrix">${toggles}</div></div>
       </div>
       <div class="mfoot">${u&&u.id!=state.me.id?`<button class="btn danger" onclick="App.delUser('${u.id}')">Remove</button>`:'<span></span>'}
         <div style="display:flex;gap:10px"><button class="btn" onclick="App.closeModal()">Cancel</button><button class="btn primary" onclick="App.saveUser('${u?u.id:''}')">Save</button></div></div>`);
   }
-  function rolePreset(){const r=document.getElementById('u_role').value,def=ROLE_DEFAULTS[r]||{};
+  function rolePreset(){const r=document.getElementById('u_role').value,def=ROLE_DEFAULTS[r];
+    if(!def)return; // custom designation: keep the permissions the admin has toggled
     document.querySelectorAll('#permMatrix .perm-tog').forEach(t=>t.classList.toggle('on',!!def[t.dataset.perm]));}
   function saveUser(id){
     const name=document.getElementById('u_name').value.trim(),email=document.getElementById('u_email').value.trim();
@@ -537,6 +550,23 @@ const App = (() => {
   }
   function delUser(id){ if(confirm('Remove this user?')) mutate(async()=>{await api.del(`/api/users/${id}`);closeModal();},'User removed'); }
 
+  /* ---------- change my password ---------- */
+  function openPw(){
+    openModal(`<div class="mhead"><h2>Change password</h2><button class="x" onclick="App.closeModal()">×</button></div>
+      <div class="mbody">
+        <div class="field full"><label>Current password</label><input id="pw_cur" type="password" placeholder="Your current password"></div>
+        <div class="field full"><label>New password <span class="no-link">(at least 6 characters)</span></label><input id="pw_new" type="password" placeholder="New password"></div>
+        <div class="field full"><label>Confirm new password</label><input id="pw_new2" type="password" placeholder="Repeat new password"></div>
+      </div>
+      <div class="mfoot"><span></span><div style="display:flex;gap:10px"><button class="btn" onclick="App.closeModal()">Cancel</button><button class="btn primary" onclick="App.savePw()">Update password</button></div></div>`);
+  }
+  function savePw(){
+    const cur=document.getElementById('pw_cur').value, nw=document.getElementById('pw_new').value, nw2=document.getElementById('pw_new2').value;
+    if(nw.length<6){toast('New password must be at least 6 characters.',true);return;}
+    if(nw!==nw2){toast('New passwords do not match.',true);return;}
+    mutate(async()=>{ await api.post('/api/me/password',{current:cur,next:nw}); closeModal(); },'Password updated — use it next sign-in');
+  }
+
   /* ---------- wire up ---------- */
   document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeModal();closeDrawer();}});
   document.getElementById('modalbg').addEventListener('click',e=>{if(e.target.id==='modalbg')closeModal();});
@@ -544,5 +574,5 @@ const App = (() => {
   boot();
 
   return {login,logout,go,onSearch,openDrawer,closeDrawer,setStatus,markDelivered,addNote,del,
-    openReq,closeModal,addDocRow,addReqRow,toggleInteg,saveReq,extractBrd,downloadBrd,uploadDoc,removeUpload,downloadFile,setBoard,setOwnerFilter,openUser,rolePreset,saveUser,delUser};
+    openReq,closeModal,addDocRow,addReqRow,toggleInteg,saveReq,extractBrd,downloadBrd,uploadDoc,removeUpload,downloadFile,setBoard,setOwnerFilter,openUser,rolePreset,saveUser,delUser,openPw,savePw};
 })();

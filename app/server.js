@@ -106,6 +106,18 @@ app.post('/api/login', async (req, res) => {
 });
 app.get('/api/me', auth, (req, res) => res.json(sanitize(req.user)));
 
+// Change your own password (any signed-in user; must confirm current password).
+app.post('/api/me/password', auth, async (req, res) => {
+  const current = (req.body && req.body.current) || '';
+  const next = (req.body && req.body.next) || '';
+  if (String(next).length < 6) return res.status(400).json({ error: 'New password must be at least 6 characters' });
+  const { rows } = await pool.query('SELECT password_hash FROM users WHERE id=$1', [req.user.id]);
+  if (!rows[0] || !bcrypt.compareSync(current, rows[0].password_hash))
+    return res.status(400).json({ error: 'Current password is incorrect' });
+  await pool.query('UPDATE users SET password_hash=$1 WHERE id=$2', [bcrypt.hashSync(next, 10), req.user.id]);
+  res.json({ ok: true });
+});
+
 /* ---------- projects ---------- */
 app.get('/api/projects', auth, async (req, res) => res.json(await getProjects()));
 

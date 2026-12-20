@@ -2,6 +2,11 @@
 const App = (() => {
   const TKEY='oc_token';
   const STATUSES=['Initial discussion','BRD sent','Proposal sent','Deal closed','Handed to tech','Development started','On UAT','On production'];
+  /* Value buckets by status: pipeline (up to Proposal sent) · development (Deal closed → On UAT) · delivered (On production) */
+  const PIPE_ST=['Initial discussion','BRD sent','Proposal sent'];
+  const DEV_ST=['Deal closed','Handed to tech','Development started','On UAT'];
+  const DELIV_ST=['On production'];
+  const sumBy=(P,arr)=>P.filter(p=>arr.includes(p.status)).reduce((s,p)=>s+(+p.amount||0),0);
   const DONE='On production';
   const SCLASS={'Initial discussion':'wait','BRD sent':'sky','Proposal sent':'new','Deal closed':'uat','Handed to tech':'indigo','Development started':'prog','On UAT':'teal','On production':'done'};
   const PERMS=[['view','View'],['add','Add requirements'],['edit','Edit & update'],['delete','Delete'],['manage','Manage users']];
@@ -117,14 +122,16 @@ const App = (() => {
     const k={active:active.length,new:P.filter(p=>!p.seen).length,
       week:P.filter(p=>p.status!==DONE&&p.due&&daysTo(p.due)>=0&&daysTo(p.due)<=7).length,
       over:P.filter(isLate).length,done:P.filter(p=>p.status===DONE).length,
-      pend:P.filter(p=>p.comm!=='Paid').reduce((s,p)=>s+(+p.amount||0),0)};
+      pipeVal:sumBy(P,PIPE_ST),devVal:sumBy(P,DEV_ST),delivVal:sumBy(P,DELIV_ST)};
     const kpis=`<div class="kgrid">
       ${kpi('ic-indigo',I.box,k.active,'Active projects')}
       ${kpi('ic-teal',I.bell,k.new,'New / unseen')}
       ${kpi('ic-amber',I.clock,k.week,'Due this week')}
       ${kpi('ic-rose',I.alert,k.over,'Overdue')}
       ${kpi('ic-green',I.check,k.done,'Live (production)')}
-      ${kpi('ic-violet',I.cash,moneyShort(k.pend),'Unbilled value')}</div>`;
+      ${kpi('ic-violet',I.cash,moneyShort(k.pipeVal),'Pipeline value')}
+      ${kpi('ic-amber',I.cash,moneyShort(k.devVal),'Development value')}
+      ${kpi('ic-green',I.cash,moneyShort(k.delivVal),'Delivered value')}</div>`;
     return kpis
       + `<div class="g21">${wTimeline(active)}${wGauge(active)}</div>`
       + `<div class="g3">${wFunnel(P)}${wDonut(P)}${wWorkload(active)}</div>`

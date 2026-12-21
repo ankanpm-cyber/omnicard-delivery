@@ -1,0 +1,22 @@
+name: Keep Render app awake
+
+# Render's free tier sleeps the app after ~15 minutes with no visitors, so the
+# first request after that shows a 502 while it wakes (~30-60s). This workflow
+# pings the site every 10 minutes from GitHub's own servers so it stays warm.
+# It runs in the cloud (not on anyone's PC) and uses no new account.
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'   # every 10 minutes
+  workflow_dispatch:          # lets you run it manually from the Actions tab
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping the live site
+        run: |
+          code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 90 https://omnicard-delivery.onrender.com/ || echo "000")
+          echo "Pinged omnicard-delivery.onrender.com -> HTTP $code"
+          # A 502 here just means we caught it waking up; the ping itself wakes it, so never fail the job.
+          exit 0

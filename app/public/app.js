@@ -384,7 +384,8 @@ const App = (() => {
       <b>${esc(n.author)}</b><span>${fmtDT(n.ts)}</span></div><div class="nt">${esc(n.text)}</div></div>`).join(''):'<div class="no-link">No notes yet.</div>';
     const actions=`<div class="dactions">
       ${can('edit')&&p.status!==DONE?`<button class="btn primary sm" onclick="App.markDelivered(${p.id})">✓ Mark on production</button>`:''}
-      ${can('edit')?`<button class="btn sm" onclick="App.openReq(${p.id})">✎ Edit deliverable</button>`:''}</div>`;
+      ${can('edit')?`<button class="btn sm" onclick="App.openReq(${p.id})">✎ Edit deliverable</button>`:''}
+      ${can('add')?`<button class="btn sm" onclick="App.duplicate(${p.id})">⧉ Duplicate</button>`:''}</div>`;
     document.getElementById('drawer').innerHTML=`
       <div class="dh"><div class="r1"><div><h2>${esc(p.client||p.title)}</h2><div class="sub">${esc(p.client?p.title:'Client not set yet')}</div></div><button class="x" onclick="App.closeDrawer()">×</button></div>
         <div class="tags"><span class="pill ${SCLASS[p.status]}">${p.status}</span><span class="duechip ${d.cls}">${d.txt}</span>
@@ -444,16 +445,26 @@ const App = (() => {
   function addReqRow(r){const id='r'+(reqSeq++);const box=document.getElementById('reqedit');if(!box)return;const o=reqNorm(r);box.insertAdjacentHTML('beforeend',
     `<div class="reqrow" id="${id}"><span class="reqnum"></span><input class="rq-txt" placeholder="One requirement, e.g. Nightly sync of approved spends to ERPNext" value="${esc(o.text)}"><input class="rq-amt rq-once" type="number" title="One-time ₹" placeholder="once" value="${o.once||''}"><input class="rq-amt rq-mo" type="number" title="Monthly ₹" placeholder="/mo" value="${o.monthly||''}"><input class="rq-amt rq-yr" type="number" title="Yearly ₹" placeholder="/yr" value="${o.yearly||''}"><button type="button" title="Remove" onclick="document.getElementById('${id}').remove()">✕</button></div>`);
     const inp=box.lastElementChild.querySelector('input.rq-txt');if(inp&&r==null)inp.focus();}
-  function openReq(id){
-    if(id==null&&!can('add'))return; if(id!=null&&!can('edit'))return;
-    closeDrawer(); pendingBrd=null; const p=id!=null?state.projects.find(x=>x.id===id):null;
+  function duplicate(id){
+    if(!can('add'))return;
+    const s=state.projects.find(x=>x.id===id); if(!s)return;
+    const seed={client:s.client,owner:s.owner,title:(s.title||'')+' (copy)',cat:s.cat,integ:s.integ,desc:s.desc,
+      prio:s.prio,amount:s.amount,amountMonthly:s.amountMonthly,amountYearly:s.amountYearly,comm:s.comm,
+      due:s.due,dueKind:s.dueKind,status:s.status,rev:s.rev,reason:s.reason,folder:s.folder,creator:s.creator,
+      reqs:(s.reqs||[]).map(r=>reqNorm(r)),docs:(s.docs||[]).map(d=>({name:d.name,url:d.url})),files:[],brd:null};
+    openReq(null,seed);
+  }
+  function openReq(id, seed){
+    const isEdit = id!=null;
+    if(!isEdit&&!can('add'))return; if(isEdit&&!can('edit'))return;
+    closeDrawer(); pendingBrd=null; const p=isEdit?state.projects.find(x=>x.id===id):(seed||null);
     const ownerOpts='<option value="">— unassigned —</option>'+state.users.map(u=>`<option ${(p?p.owner===u.name:(can('ownonly')&&state.me&&state.me.name===u.name))?'selected':''}>${esc(u.name)}</option>`).join('');
     const creatorOpts=state.users.map(u=>`<option ${p&&p.creator===u.name?'selected':''}>${esc(u.name)}</option>`).join('');
     const clientOpts=[...new Set(state.projects.map(x=>x.client).filter(Boolean))].sort().map(c=>`<option value="${esc(c)}"></option>`).join('');
     const sel=(arr,v)=>arr.map(o=>`<option ${o===v?'selected':''}>${o}</option>`).join('');
     const brdHint=p&&p.brd?('Current file: '+esc(p.brd.filename)+' — upload a new one to replace it.')
       :'Upload the BRD and I\u2019ll auto-capture the customer, requirement, type, delivery date and amount below.';
-    openModal(`<div class="mhead"><h2>${p?'Edit Deliverable':'New Deliverable'}</h2><button class="x" onclick="App.closeModal()">×</button></div>
+    openModal(`<div class="mhead"><h2>${isEdit?'Edit Deliverable':(seed?'Duplicate → New Deliverable':'New Deliverable')}</h2><button class="x" onclick="App.closeModal()">×</button></div>
       <div class="mbody">
         <div class="field full brd-box">
           <label>⚡ Auto-fill from BRD <span class="no-link">(PDF or Word .docx — optional)</span></label>
@@ -494,7 +505,7 @@ const App = (() => {
           <div class="docedit" id="docedit"></div></div>
         <div class="field full"><label>Add a note <span class="no-link">(optional — posts to the discussion thread)</span></label><textarea id="f_note" placeholder="e.g. Discussed scope with client on call…"></textarea></div>
       </div>
-      <div class="mfoot"><button class="btn" onclick="App.closeModal()">Cancel</button><button class="btn primary" onclick="App.saveReq('${p?p.id:''}')">Save</button></div>`);
+      <div class="mfoot"><button class="btn" onclick="App.closeModal()">Cancel</button><button class="btn primary" onclick="App.saveReq('${isEdit?id:''}')">Save</button></div>`);
     if(p&&p.reqs&&p.reqs.length)p.reqs.forEach(t=>addReqRow(t)); else addReqRow('');
     if(p&&p.docs.length)p.docs.forEach(d=>addDocRow(d.name,d.url));
     if(p&&p.files)p.files.forEach(f=>addUploadRow(f.id,f.filename));
@@ -649,5 +660,5 @@ const App = (() => {
   boot();
 
   return {login,logout,go,onSearch,openDrawer,closeDrawer,setStatus,markDelivered,addNote,del,
-    openReq,closeModal,addDocRow,addReqRow,toggleInteg,saveReq,extractBrd,downloadBrd,uploadDoc,removeUpload,downloadFile,setBoard,setOwnerFilter,setScope,openUser,rolePreset,saveUser,delUser,openPw,savePw,restoreDel,purgeDel};
+    openReq,duplicate,closeModal,addDocRow,addReqRow,toggleInteg,saveReq,extractBrd,downloadBrd,uploadDoc,removeUpload,downloadFile,setBoard,setOwnerFilter,setScope,openUser,rolePreset,saveUser,delUser,openPw,savePw,restoreDel,purgeDel};
 })();
